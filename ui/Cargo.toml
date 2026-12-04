@@ -1,0 +1,24 @@
+[package]
+name = "mtdic-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+
+[dependencies]
+base64 = "0.22"
+gloo-events = "0.2"
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "Document", "DocumentFragment", "DomRect", "DragEvent", "Element", "HtmlAudioElement", "HtmlDialogElement", "HtmlDocument", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTemplateElement", "HtmlTextAreaElement", "Node", "NodeList", "Range", "Selection", "Text", "Url", "Window"] }
+yew = { version = "0.21", features = ["csr"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

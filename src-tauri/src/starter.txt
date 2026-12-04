@@ -1,0 +1,25 @@
+prove | v | /pruːv/ | chứng minh, chứng tỏ | prove-family
+> Can you prove your theory with hard data? | Bạn có thể chứng minh lý thuyết của mình bằng dữ liệu thực tế không?
+> The experiment proved that the method works. | Thí nghiệm đã chứng minh rằng phương pháp này có hiệu quả.
+proof | n | /pruːf/ | bằng chứng, chứng cứ | prove-family
+> There is no concrete proof that he was there. | Không có bằng chứng cụ thể nào cho thấy anh ta đã ở đó.
+proven | adj | /ˈpruː.vən/ | đã được kiểm chứng | prove-family
+> This is a proven method for learning new words. | Đây là phương pháp học từ mới đã được kiểm chứng.
+disprove | v | /dɪsˈpruːv/ | bác bỏ, chứng minh là sai | prove-family
+> New evidence disproved the earlier hypothesis. | Bằng chứng mới đã bác bỏ giả thuyết trước đó.
+curious | adj | /ˈkjʊə.ri.əs/ | tò mò, ham tìm hiểu | curious-family
+> She was curious about how the machine worked. | Cô ấy tò mò về cách chiếc máy hoạt động.
+curiosity | n | /ˌkjʊə.riˈɒs.ə.ti/ | sự tò mò | curious-family
+> Curiosity led him to ask another question. | Sự tò mò khiến anh ấy đặt thêm một câu hỏi.
+record | n | /ˈrek.ɔːd/ | hồ sơ, bản ghi; kỷ lục
+> Keep a record of the words you learn. | Hãy ghi lại những từ bạn học được.
+record | v | /rɪˈkɔːd/ | ghi lại, thu âm
+> Please record the meeting. | Vui lòng ghi âm cuộc họp.
+reflect | v | /rɪˈflekt/ | phản chiếu; suy ngẫm | reflect-family
+> Take a moment to reflect on what you learned. | Hãy dành một chút thời gian suy ngẫm về điều bạn đã học.
+reflection | n | /rɪˈflek.ʃən/ | sự phản chiếu; sự suy ngẫm | reflect-family
+> She saw her reflection in the window. | Cô ấy nhìn thấy ảnh phản chiếu của mình trên cửa sổ.
+resilient | adj | /rɪˈzɪl.i.ənt/ | kiên cường, dễ phục hồi
+> The team stayed resilient after the setback. | Cả đội vẫn kiên cường sau thất bại.
+subtle | adj | /ˈsʌt.əl/ | tinh tế, khó nhận ra
+> There is a subtle difference between the two words. | Có một khác biệt tinh tế giữa hai từ.
