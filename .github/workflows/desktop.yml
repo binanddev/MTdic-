@@ -1,0 +1,149 @@
+name: Build MTdic desktop
+
+'on':
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: '1.96.0'
+  TAURI_CLI_VERSION: '2.13.0'
+  TRUNK_VERSION: '0.21.14'
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+            artifact: windows-x64
+          - name: macOS Apple Silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bundle: dmg
+            extension: dmg
+            artifact: macos-apple-silicon
+          - name: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundle: dmg
+            extension: dmg
+            artifact: macos-intel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup override set "$RUST_VERSION"
+
+      - name: Install Tauri CLI and Trunk
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          tools_dir="$PWD/.tooling/bin"
+          mkdir -p "$tools_dir"
+          tauri_url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$TAURI_CLI_VERSION"
+          trunk_url="https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION"
+          curl -fsSL --retry 3 "$tauri_url/cargo-tauri-$TARGET.zip" -o .tooling/tauri.zip
+
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            curl -fsSL --retry 3 "$trunk_url/trunk-$TARGET.zip" -o .tooling/trunk.zip
+            python -m zipfile -e .tooling/tauri.zip "$tools_dir"
+            python -m zipfile -e .tooling/trunk.zip "$tools_dir"
+            (cd "$tools_dir" && pwd -W) >> "$GITHUB_PATH"
+          else
+            curl -fsSL --retry 3 "$trunk_url/trunk-$TARGET.tar.gz" -o .tooling/trunk.tar.gz
+            python3 -m zipfile -e .tooling/tauri.zip "$tools_dir"
+            tar -xzf .tooling/trunk.tar.gz -C "$tools_dir"
+            chmod +x "$tools_dir/cargo-tauri" "$tools_dir/trunk"
+            echo "$tools_dir" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build installer
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          unset NO_COLOR
+          cargo tauri build --ci --target "$TARGET" -- --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MTdic-${{ matrix.artifact }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
+          if-no-files-found: error
+
+  release:
+    name: Prepare draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: MTdic-*
+          path: installers
+          merge-multiple: true
+
+      - name: Upload installers to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          version="$(jq -er .version src-tauri/tauri.conf.json)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "Tag $TAG must match the app version v$version." >&2
+            exit 1
+          fi
+
+          shopt -s nullglob
+          windows=(installers/*.exe)
+          macos=(installers/*.dmg)
+          if [[ ${#windows[@]} != 1 || ${#macos[@]} != 2 ]]; then
+            echo "Expected one Windows installer and two macOS installers." >&2
+            exit 1
+          fi
+
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")"
+          case "$existing" in
+            true)
+              gh release upload "$TAG" "${windows[@]}" "${macos[@]}" --clobber
+              ;;
+            "")
+              gh release create "$TAG" "${windows[@]}" "${macos[@]}" \
+                --draft --verify-tag --title "MTdic $TAG" --notes-file .github/desktop-release-notes.md
+              ;;
+            *)
+              echo "The release for $TAG is already public." >&2
+              exit 1
+              ;;
+          esac

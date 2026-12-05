@@ -54,6 +54,7 @@ pub struct Progress {
 
 #[derive(Serialize)]
 pub struct Status {
+    supported: bool,
     available_bytes: Option<u64>,
     progress: Progress,
 }
@@ -64,6 +65,7 @@ pub struct Job(Arc<Mutex<Progress>>);
 impl Job {
     pub fn status(&self) -> Status {
         Status {
+            supported: crate::kokoro::SUPPORTED,
             available_bytes: fs::read_to_string("/proc/meminfo").ok().and_then(|info| {
                 info.lines().find_map(|line| {
                     line.strip_prefix("MemAvailable:")?

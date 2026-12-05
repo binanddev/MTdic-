@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MTdic",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "vn.mtdic.desktop",
   "build": {
     "beforeDevCommand": {
@@ -38,8 +38,8 @@
     "publisher": "bindev",
     "homepage": "https://github.com/binanddev/MTdic-",
     "shortDescription": "Personal offline English–Vietnamese dictionary",
-    "longDescription": "Tiếng Việt\nMTdic là từ điển Anh–Việt cá nhân cho Ubuntu. Tra từ, tạo danh sách từ vựng, ghi chú và ôn tập. Sao lưu từ điển và MP3 trong một tệp ZIP. Tải mô hình và môi trường Kokoro trong Cài đặt → Tài nguyên để tạo MP3 và phát lại ngoại tuyến. MTdic do bindev phát triển.\n\nEnglish\nMTdic is a personal English–Vietnamese dictionary for Ubuntu. Look up words, build vocabulary lists, take notes, and review. Back up the dictionary and MP3s in one ZIP file. Download the Kokoro model and runtime under Settings → Resources to generate MP3s for offline playback. Created by bindev.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/256x256.png"],
+    "longDescription": "Tiếng Việt\nMTdic là từ điển Anh–Việt cá nhân. Tra từ, tạo danh sách từ vựng, ghi chú và ôn tập. Sao lưu từ điển và MP3 trong một tệp ZIP. Kokoro tạo MP3 trên Ubuntu x86-64. MTdic do bindev phát triển.\n\nEnglish\nMTdic is a personal English–Vietnamese dictionary. Look up words, build vocabulary lists, take notes, and review. Back up the dictionary and MP3s in one ZIP file. Kokoro can generate MP3s on Ubuntu x86-64. Created by bindev.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/256x256.png", "icons/icon.ico", "icons/icon.icns"],
     "linux": {
       "deb": {
         "depends": ["libsqlite3-0", "espeak-ng", "ffmpeg", "gstreamer1.0-plugins-good", "wget", "ca-certificates"]

@@ -23,6 +23,9 @@ const PYTHON_ARCHIVE: &str =
 pub const SETUP_ERROR: &str =
     "Không thể thiết lập Kokoro. Kiểm tra kết nối mạng và dung lượng trống rồi thử lại.";
 pub const NOT_INSTALLED: &str = "Kokoro chưa được cài. Mở Cài đặt → Tài nguyên để tải.";
+pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+const UNSUPPORTED: &str =
+    "Kokoro chỉ tạo MP3 trên Ubuntu x86-64. Bạn vẫn có thể phát MP3 đã lưu.";
 const GENERATE_ERROR: &str = "Không tạo được MP3 bằng Kokoro.";
 
 fn run(command: &mut Command) -> AppResult<()> {
@@ -66,8 +69,8 @@ fn matches_sha256(path: &Path, digest: &str) -> AppResult<bool> {
 }
 
 fn prepare_runtime(runtime: &Path) -> AppResult<PathBuf> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("Kokoro runtime requires Linux x86-64".into());
+    if !SUPPORTED {
+        return Err(UNSUPPORTED.into());
     }
     let staging = tempfile::tempdir_in(runtime)?;
     let archive = staging.path().join(RUNTIME_ARCHIVE);
@@ -256,6 +259,9 @@ pub fn mp3(data: &Path, text: &str) -> AppResult<Vec<u8>> {
     let path = cache.path(text);
     if let Some(bytes) = read_mp3(&path)? {
         return Ok(bytes);
+    }
+    if !SUPPORTED {
+        return Err(UNSUPPORTED.into());
     }
     let _lock = cache.lock()?;
     if let Some(bytes) = read_mp3(&path)? {

@@ -327,6 +327,7 @@ pub fn tr(value: &str) -> &str {
         "Tất cả mục từ và câu ví dụ đều đã có âm thanh." => "All entries and example sentences already have audio.",
         "RAM đỉnh của tác vụ: {} GiB." => "Peak RAM for this job: {} GiB.",
         "Bắt đầu tạo MP3" => "Start generating MP3s",
+        "Kokoro chỉ tạo MP3 trên Ubuntu x86-64. Bạn vẫn có thể phát MP3 đã lưu." => "Kokoro generates MP3s on Ubuntu x86-64 only. You can still play saved MP3s.",
         "Không thể áp giới hạn RAM cho tác vụ Kokoro. Cần phiên Ubuntu có systemd và cgroup v2." => "Could not apply the RAM limit for Kokoro. This requires an Ubuntu session with systemd and cgroup v2.",
         "Tạo âm thanh đã dừng. Các MP3 đã lưu vẫn có thể phát. Bạn có thể chạy lại để tiếp tục." => "Audio generation stopped. Saved MP3s are available to play. Run the job again to continue.",
         "Cặp từ và loại từ này đã tồn tại." => "An entry with this word and part of speech already exists.",

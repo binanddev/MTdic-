@@ -53,6 +53,7 @@ struct Progress {
 
 #[derive(Clone, Deserialize)]
 pub struct Status {
+    supported: bool,
     available_bytes: Option<u64>,
     progress: Progress,
 }
@@ -123,6 +124,14 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
             });
         })
     };
+    if status.as_ref().is_some_and(|value| !value.supported) {
+        return html! {
+            <Modal title={tr("Tạo âm thanh hàng loạt")} on_close={props.on_close.clone()}>
+                <div class="modal-body"><p>{tr(crate::resources::KOKORO_UNSUPPORTED)}</p></div>
+            </Modal>
+        };
+    }
+
     let progress = status.as_ref().map(|status| &status.progress);
     let running = progress.is_some_and(|progress| progress.stage.active());
     let available = status.as_ref().and_then(|status| status.available_bytes);

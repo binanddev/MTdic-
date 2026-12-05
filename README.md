@@ -4,7 +4,7 @@
 
 # MTdic
 
-**Từ điển Anh–Việt cá nhân chạy offline trên Ubuntu.** MTdic giúp bạn tra từ, ghi lại cách dùng và ôn tập ngay trong cùng một ứng dụng. Từ điển và ghi chú được lưu trên máy, không cần tài khoản.
+**Từ điển Anh–Việt cá nhân chạy offline.** MTdic giúp bạn tra từ, ghi lại cách dùng và ôn tập ngay trong cùng một ứng dụng. Từ điển và ghi chú được lưu trên máy, không cần tài khoản.
 
 **Phát triển bởi bindev · Created by bindev**
 
@@ -12,13 +12,24 @@
 
 ## About MTdic
 
-MTdic is a personal English–Vietnamese dictionary for Ubuntu 26.04 (64-bit). Look up vocabulary by word, meaning, IPA, example, or note. Organize entries into word lists and word families, write notes, and review frequently searched words. Dictionary data stays on your device. In **Settings**, you can change the interface language, choose one of four text sizes, and select a light, dark, or system theme.
+MTdic is a personal English–Vietnamese dictionary for Windows, macOS, and Ubuntu. Look up vocabulary by word, meaning, IPA, example, or note. Organize entries into word lists and word families, write notes, and review frequently searched words. Dictionary data stays on your device. In **Settings**, you can change the interface language, choose one of four text sizes, and select a light, dark, or system theme.
 
-Select a speaker next to a word or example to hear it. Install Kokoro in **Settings → Resources** to generate new audio on this computer. The model, private Python runtime, and pinned libraries are available from the MTdic GitHub release. Internet access is required to download them. MTdic saves each generated MP3 for offline playback and plays attached MP3s first. [Kokoro-82M model card](https://huggingface.co/hexgrad/Kokoro-82M)
+Select a speaker next to a word or example to hear its saved MP3. On Ubuntu x86-64, install Kokoro in **Settings → Resources** to generate new audio. The model, private Python runtime, and pinned libraries are available from the MTdic GitHub release. Internet access is required to download them. MTdic saves each generated MP3 for offline playback and plays attached MP3s first. [Kokoro-82M model card](https://huggingface.co/hexgrad/Kokoro-82M)
 
 In **Data → Export ZIP backup**, export your entries, notes, lists, and saved MP3s in one file. Restore everything under **Data → Import data → ZIP**, or extract the archive and import `dictionary.json` and the `audio` folder separately. You can still import older JSON backups. Restored MP3s play offline without installing Kokoro.
 
 ## Installation · Cài đặt
+
+| Hệ điều hành | Bộ cài trên GitHub Releases |
+| --- | --- |
+| Windows x64 | `MTdic_*_x64-setup.exe`. Bộ cài không ký, nên SmartScreen có thể hiện cảnh báo. Nếu máy thiếu WebView2, bộ cài cần Internet để tải runtime. |
+| Mac dùng chip Apple | `MTdic_*_aarch64.dmg`. Mở DMG và kéo MTdic vào Applications. |
+| Mac dùng chip Intel | `MTdic_*_x64.dmg`. Mở DMG và kéo MTdic vào Applications. |
+| Ubuntu 26.04 x86-64 | `MTdic_0.3.0_amd64.deb` trong release v0.3.0. |
+
+Nếu macOS yêu cầu xác nhận, thử mở MTdic rồi vào **System Settings → Privacy & Security → Open Anyway**. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
+
+[Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0)
 
 **English.** Download `MTdic_0.3.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
 
@@ -115,7 +126,7 @@ Khi trùng cặp từ và loại từ, **Bỏ qua** giữ dữ liệu cũ, **Ghi
 
 Vị trí SQLite mặc định là `~/.local/share/vn.mtdic.desktop/dictionary.sqlite3`. Nếu bạn đặt `XDG_DATA_HOME`, MTdic dùng thư mục tương ứng trong đó.
 
-Trong **Cài đặt → Tài nguyên**, chọn **Tải**, **Cập nhật** hoặc **Gỡ Kokoro**. MTdic tải mô hình, Python riêng và các thư viện cố định từ GitHub Releases của MTdic rồi cài thư viện ngoại tuyến. Khi cập nhật, MTdic tạo thử MP3 bằng bản mới trước khi kích hoạt. Gỡ Kokoro thu hồi dung lượng của Python và mô hình, đồng thời giữ các MP3 đã lưu. [Bản sao tài nguyên Kokoro và giấy phép](https://github.com/binanddev/MTdic-/releases/tag/kokoro-resources-v1)
+Trên Ubuntu x86-64, mở **Cài đặt → Tài nguyên** để **Tải**, **Cập nhật** hoặc **Gỡ Kokoro**. MTdic tải mô hình, Python riêng và các thư viện cố định từ GitHub Releases của MTdic rồi cài thư viện ngoại tuyến. Khi cập nhật, MTdic tạo thử MP3 bằng bản mới trước khi kích hoạt. Gỡ Kokoro thu hồi dung lượng của Python và mô hình, đồng thời giữ các MP3 đã lưu. [Bản sao tài nguyên Kokoro và giấy phép](https://github.com/binanddev/MTdic-/releases/tag/kokoro-resources-v1)
 
 MTdic đặt môi trường Python ảo và mô hình trong thư mục `kokoro/` bên cạnh tệp SQLite. MP3 do Kokoro tạo nằm trong `pronunciation/`. Bản sao ZIP chứa MP3 đính kèm và các MP3 Kokoro đã tạo cho những từ và câu ví dụ trong từ điển. Nhập ZIP đưa âm thanh vào SQLite để có thể phát lại mà không cần tải mô hình. Những từ và câu ví dụ chưa có MP3 vẫn để trống khi nhập.
 
@@ -131,3 +142,9 @@ cargo tauri dev
 ```
 
 Chạy `cargo tauri build --bundles deb` để tạo gói cài tại `src-tauri/target/release/bundle/deb/`.
+
+### Build Windows và macOS trên GitHub
+
+1. Mở [Actions → Build MTdic desktop](https://github.com/binanddev/MTdic-/actions/workflows/desktop.yml), chọn **Run workflow** trên nhánh `master`.
+2. Khi cả ba job thành công, mở lượt chạy và tải ZIP tương ứng trong **Artifacts**. Giải nén để lấy bộ cài `.exe` hoặc `.dmg`.
+3. Để tạo GitHub Release, đẩy tag trùng với phiên bản app, ví dụ `v0.4.0`. Workflow đính kèm ba bộ cài vào release nháp. Mở **Releases**, kiểm tra các tệp rồi chọn **Publish release** nếu muốn công khai.

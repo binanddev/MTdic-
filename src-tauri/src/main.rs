@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod audio_batch;
 mod dictionary;
 mod kokoro;
@@ -21,7 +23,7 @@ fn kokoro_resources(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
-    if let Some(action) = action {
+    if let (true, Some(action)) = (kokoro::SUPPORTED, action) {
         job.start(data.clone(), action);
     }
     Ok(job.status(&data))
@@ -33,7 +35,7 @@ fn audio_batch(
     job: tauri::State<'_, audio_batch::Job>,
     start: bool,
 ) -> Result<audio_batch::Status, String> {
-    if start {
+    if start && kokoro::SUPPORTED {
         let data = app
             .path()
             .app_data_dir()

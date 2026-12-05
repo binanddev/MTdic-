@@ -1,9 +1,9 @@
 [package]
 name = "mtdic"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.96"
-description = "Personal offline English–Vietnamese dictionary for Ubuntu"
+description = "Personal offline English–Vietnamese dictionary"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -21,6 +21,9 @@ time = { version = "0.3", features = ["formatting"] }
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 
 [profile.release]
 strip = true

@@ -91,6 +91,7 @@ struct Progress {
 
 #[derive(Serialize)]
 pub struct Status {
+    supported: bool,
     installed: bool,
     current: bool,
     has_resources: bool,
@@ -104,6 +105,7 @@ impl Job {
     pub fn status(&self, data: &Path) -> Status {
         let installation = installed(data);
         Status {
+            supported: super::SUPPORTED,
             installed: installation.is_some(),
             current: installation.is_some_and(|install| install.current),
             has_resources: data.join("kokoro").exists(),

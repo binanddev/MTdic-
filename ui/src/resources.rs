@@ -8,6 +8,8 @@ use yew::prelude::*;
 use crate::{api, dialogs::Modal, i18n::tr};
 
 pub const KOKORO_REQUIRED: &str = "Kokoro chưa được cài. Mở Cài đặt → Tài nguyên để tải.";
+pub const KOKORO_UNSUPPORTED: &str =
+    "Kokoro chỉ tạo MP3 trên Ubuntu x86-64. Bạn vẫn có thể phát MP3 đã lưu.";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +51,7 @@ struct Progress {
 
 #[derive(Deserialize)]
 pub struct Status {
+    supported: bool,
     installed: bool,
     current: bool,
     has_resources: bool,
@@ -102,6 +105,14 @@ pub fn resources(props: &Props) -> Html {
                 drop(timer);
             }
         });
+    }
+
+    if status.as_ref().is_some_and(|value| !value.supported) {
+        return html! {
+            <Modal title={tr("Tài nguyên")} on_close={props.on_close.clone()}>
+                <div class="modal-body"><p>{tr(KOKORO_UNSUPPORTED)}</p></div>
+            </Modal>
+        };
     }
 
     let submit = |action| {

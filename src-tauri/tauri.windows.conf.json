@@ -1,0 +1,15 @@
+{
+  "build": {
+    "beforeDevCommand": {
+      "script": "trunk serve --port 1420 --no-autoreload --locked",
+      "cwd": "../ui"
+    },
+    "beforeBuildCommand": {
+      "script": "trunk build --release --locked",
+      "cwd": "../ui"
+    }
+  },
+  "bundle": {
+    "targets": ["nsis"]
+  }
+}
