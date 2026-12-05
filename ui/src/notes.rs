@@ -1,3 +1,4 @@
+use crate::i18n::{tr, Language};
 use std::{cell::RefCell, rc::Rc};
 
 use wasm_bindgen::JsCast;
@@ -88,7 +89,7 @@ fn options(query: &str) -> Vec<(&'static str, &'static str, &'static str, Tool)>
     let mut result: Vec<_> = COMMANDS
         .into_iter()
         .filter(|(_, name, aliases, _)| {
-            name.to_lowercase().contains(&query)
+            tr(name).to_lowercase().contains(&query)
                 || aliases
                     .split_whitespace()
                     .any(|alias| alias.starts_with(&query))
@@ -324,6 +325,16 @@ impl Editor {
             let _ = mark.remove_attribute("data-note-caret");
             caret(&editor, &mark, true);
         }
+        if let Ok(inputs) = editor.query_selector_all("input[type=checkbox]") {
+            for i in 0..inputs.length() {
+                if let Some(input) = inputs
+                    .item(i)
+                    .and_then(|node| node.dyn_into::<Element>().ok())
+                {
+                    let _ = input.set_attribute("aria-label", tr("Đánh dấu việc cần làm"));
+                }
+            }
+        }
         self.menu.set(None);
         self.refresh_selection(false);
         self.save();
@@ -549,6 +560,7 @@ pub struct NoteProps {
 
 #[function_component(InlineNote)]
 pub fn inline_note(props: &NoteProps) -> Html {
+    let language = use_context::<Language>().unwrap_or_default();
     let node = use_node_ref();
     let popup = use_node_ref();
     let menu = use_state(|| None::<SlashMenu>);
@@ -618,6 +630,23 @@ pub fn inline_note(props: &NoteProps) -> Html {
         });
     }
 
+    {
+        let node = node.clone();
+        use_effect_with(language, move |_| {
+            if let Some(editor) = node.cast::<HtmlElement>() {
+                if let Ok(inputs) = editor.query_selector_all("input[type=checkbox]") {
+                    for i in 0..inputs.length() {
+                        if let Some(input) = inputs
+                            .item(i)
+                            .and_then(|node| node.dyn_into::<Element>().ok())
+                        {
+                            let _ = input.set_attribute("aria-label", tr("Đánh dấu việc cần làm"));
+                        }
+                    }
+                }
+            }
+        });
+    }
     let editor = Editor {
         node: node.clone(),
         menu: menu.clone(),
@@ -679,32 +708,32 @@ pub fn inline_note(props: &NoteProps) -> Html {
     };
     let tools = TOOLBAR.into_iter().map(|(label, title, tool)| {
         let editor = editor.clone();
-        html! {<button type="button" class="icon-button" title={title} aria-label={title}
+        html! {<button type="button" class="icon-button" title={tr(title)} aria-label={tr(title)}
         onmousedown={|event: MouseEvent| event.prevent_default()}
         onclick={move |_| editor.apply(tool, false)}>{label}</button>}
     });
 
     html! {
-        <section class="inline-note" aria-label="Ghi chú mục từ">
+        <section class="inline-note" aria-label={tr("Ghi chú mục từ")}>
             <div class="section-heading">
-                <h2>{"Ghi chú"}</h2>
+                <h2>{tr("Ghi chú")}</h2>
                 <span class="note-status" role="status">{match &*status {
                     SaveStatus::Idle | SaveStatus::Failed(_) => "",
-                    SaveStatus::Saving => "Đang lưu…",
-                    SaveStatus::Saved => "Đã lưu",
+                    SaveStatus::Saving => tr("Đang lưu…"),
+                    SaveStatus::Saved => tr("Đã lưu"),
                 }}</span>
             </div>
-                <div class="note-tools" role="group" aria-label="Định dạng ghi chú">{for tools}</div>
+                <div class="note-tools" role="group" aria-label={tr("Định dạng ghi chú")}>{for tools}</div>
                 if *table_active {
-                    <div class="note-table-tools" role="group" aria-label="Công cụ bảng">
+                    <div class="note-table-tools" role="group" aria-label={tr("Công cụ bảng")}>
                         <button type="button" class="table-link" onmousedown={|event: MouseEvent| event.prevent_default()}
-                            onclick={{let editor = editor.clone(); move |_| { editor.add_table_space(false); }}}>{"+ Hàng"}</button>
+                            onclick={{let editor = editor.clone(); move |_| { editor.add_table_space(false); }}}>{tr("+ Hàng")}</button>
                         <button type="button" class="table-link" onmousedown={|event: MouseEvent| event.prevent_default()}
-                            onclick={{let editor = editor.clone(); move |_| { editor.add_table_space(true); }}}>{"+ Cột"}</button>
+                            onclick={{let editor = editor.clone(); move |_| { editor.add_table_space(true); }}}>{tr("+ Cột")}</button>
                     </div>
                 }
                 <div ref={node} class={classes!("note-content", "note-surface", (*is_empty).then_some("empty-note"))} contenteditable="true" role="textbox"
-                    aria-label="Nội dung ghi chú" aria-multiline="true" aria-describedby="note-help"
+                    aria-label={tr("Nội dung ghi chú")} data-placeholder={tr("Viết ghi chú hoặc gõ / để chèn khối…")} aria-multiline="true" aria-describedby="note-help"
                     oninput={save_on_input} onclick={click} onpaste={paste}
                     onchange={{let editor = editor.clone(); move |_| editor.save()}}
                     ondragover={|event: DragEvent| event.prevent_default()}
@@ -714,21 +743,21 @@ pub fn inline_note(props: &NoteProps) -> Html {
                         if event.key().starts_with("Arrow") { editor.refresh_selection(false); }
                     }}}
                     onblur={{let editor = editor.clone(); move |_| { editor.menu.set(None); editor.saves.flush(&editor.id); }}} />
-            <p id="note-help" class="hint note-help">{"Gõ / để chèn khối · Ctrl+Enter để rời khối mã"}</p>
+            <p id="note-help" class="hint note-help">{tr("Gõ / để chèn khối · Ctrl+Enter để rời khối mã")}</p>
             if let SaveStatus::Failed(error) = &*status {
-                <div class="form-error" role="alert">{error.clone()}{" "}<button class="table-link" onclick={retry}>{"Thử lưu lại"}</button></div>
+                <div class="form-error" role="alert">{error.clone()}{" "}<button class="table-link" onclick={retry}>{tr("Thử lưu lại")}</button></div>
             }
             if let Some(current) = menu.as_ref() {
-                <div ref={popup} class="slash-menu" role="listbox" aria-label="Lệnh chèn khối">
+                <div ref={popup} class="slash-menu" role="listbox" aria-label={tr("Lệnh chèn khối")}>
                     {for options(&current.query).into_iter().enumerate().map(|(index, (symbol, label, aliases, tool))| {
                         let editor = editor.clone();
                         html! {<button type="button" role="option" aria-selected={(index == current.index).to_string()}
                             tabindex="-1" onmousedown={|event: MouseEvent| event.prevent_default()} onclick={move |_| editor.apply(tool, true)}>
-                            <span class="slash-icon">{symbol}</span><strong>{label}</strong>
+                            <span class="slash-icon">{symbol}</span><strong>{tr(label)}</strong>
                             <small>{format!("/{}", aliases.split_whitespace().next().unwrap_or_default())}</small>
                         </button>}
                     })}
-                    if options(&current.query).is_empty() { <p class="hint">{"Không có lệnh phù hợp."}</p> }
+                    if options(&current.query).is_empty() { <p class="hint">{tr("Không có lệnh phù hợp.")}</p> }
                 </div>
             }
         </section>

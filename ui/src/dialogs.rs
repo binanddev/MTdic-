@@ -1,9 +1,10 @@
+use crate::i18n::{tr, trf, Language};
 use std::{cell::Cell, rc::Rc};
 
 use gloo_timers::callback::Timeout;
 use serde::Serialize;
 use serde_json::{json, Value};
-use wasm_bindgen_futures::spawn_local;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{HtmlDialogElement, HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
@@ -21,10 +22,13 @@ pub struct ModalProps {
     pub children: Children,
     #[prop_or(false)]
     pub busy: bool,
+    #[prop_or(false)]
+    pub wide: bool,
 }
 
 #[function_component(Modal)]
 pub fn modal(props: &ModalProps) -> Html {
+    let _locale = use_context::<Language>();
     let node = use_node_ref();
     {
         let node = node.clone();
@@ -47,10 +51,10 @@ pub fn modal(props: &ModalProps) -> Html {
         })
     };
     html! {
-        <dialog ref={node} onkeydown={keyboard} aria-label={props.title} class="modal">
+        <dialog ref={node} onkeydown={keyboard} aria-label={props.title} class={classes!("modal", props.wide.then_some("modal-wide"))}>
             <div class="modal-title">
                 <h2>{props.title}</h2>
-                <button class="icon-button" aria-label="Đóng" disabled={props.busy}
+                <button class="icon-button" aria-label={tr("Đóng")} disabled={props.busy}
                     onclick={props.on_close.reform(|_| ())}>{icon("close")}</button>
             </div>
             {props.children.clone()}
@@ -77,6 +81,7 @@ struct FamilyDraft {
 
 #[function_component(EditDialog)]
 pub fn edit_dialog(props: &EditProps) -> Html {
+    let _locale = use_context::<Language>();
     let word = use_state(|| {
         props
             .detail
@@ -237,16 +242,16 @@ pub fn edit_dialog(props: &EditProps) -> Html {
     };
 
     html! {
-        <Modal title={if props.detail.is_some() { "Sửa mục từ" } else { "Thêm mục từ" }} on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={if props.detail.is_some() { tr("Sửa mục từ") } else { tr("Thêm mục từ") }} on_close={props.on_close.clone()} busy={*busy}>
             <form onsubmit={submit}>
                 <div class="modal-body">
                     <fieldset disabled={*busy} class="form-fields">
-                        <p class="hint">{"Chỉ cần nhập mặt chữ của từ hoặc cụm từ. Bạn có thể bổ sung các trường khác sau."}</p>
+                        <p class="hint">{tr("Chỉ cần nhập mặt chữ của từ hoặc cụm từ. Bạn có thể bổ sung các trường khác sau.")}</p>
                         <div class="form-grid">
-                            <label>{"Từ hoặc cụm từ"}
+                            <label>{tr("Từ hoặc cụm từ")}
                                 <input type="text" lang="en" required=true maxlength="160" value={(*word).clone()} oninput={set_input(&word)} placeholder="proven" />
                             </label>
-                            <label>{"Loại từ"}
+                            <label>{tr("Loại từ")}
                                 <input type="text" list="pos-options" maxlength="160" value={(*pos).clone()} oninput={set_input(&pos)} placeholder="adj" />
                                 <datalist id="pos-options">
                                     {for POS.iter().map(|code| html!{<option value={*code}>{pos_label(code)}</option>})}
@@ -256,16 +261,16 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                                 <input type="text" maxlength="160" value={(*ipa).clone()} oninput={set_input(&ipa)} placeholder="/ˈpruː.vən/" />
                             </label>
                         </div>
-                        <label>{"Nghĩa tiếng Việt"}
+                        <label>{tr("Nghĩa tiếng Việt")}
                             <textarea rows="2" maxlength="3000" value={(*meaning).clone()} oninput={set_area(&meaning)} />
                         </label>
-                        <label>{"Từ khóa liên quan"}
-                            <input type="text" maxlength="1000" placeholder="Từ đồng nghĩa hoặc cách diễn đạt khác" value={(*keywords).clone()} oninput={set_input(&keywords)} />
+                        <label>{tr("Từ khóa liên quan")}
+                            <textarea rows="2" maxlength="1000" placeholder={tr("Từ khóa, cụm từ hoặc đoạn ngắn bằng tiếng Anh và tiếng Việt")} value={(*keywords).clone()} oninput={set_area(&keywords)} />
                         </label>
                         <section class="dialog-section">
                             <div class="section-heading">
-                                <h3>{"Câu ví dụ"}</h3>
-                                <button type="button" class="button secondary" onclick={add_example}>{icon("plus")}{"Thêm câu"}</button>
+                                <h3>{tr("Câu ví dụ")}</h3>
+                                <button type="button" class="button secondary" onclick={add_example}>{icon("plus")}{tr("Thêm câu")}</button>
                             </div>
                             {for examples.iter().enumerate().map(|(index, example)| {
                                 let change_sentence = edit_example(&examples, index, false);
@@ -280,23 +285,23 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                                 };
                                 html! { <div class="example-input">
                                     <div>
-                                        <input lang="en" type="text" maxlength="3000" placeholder="Câu tiếng Anh" aria-label="Câu tiếng Anh" value={example.sentence.clone()} oninput={change_sentence}/>
-                                        <input type="text" maxlength="3000" placeholder="Bản dịch (tùy chọn)" aria-label="Bản dịch" value={example.translation.clone().unwrap_or_default()} oninput={change_translation}/>
+                                        <input lang="en" type="text" maxlength="3000" placeholder={tr("Câu tiếng Anh")} aria-label={tr("Câu tiếng Anh")} value={example.sentence.clone()} oninput={change_sentence}/>
+                                        <input type="text" maxlength="3000" placeholder={tr("Bản dịch (tùy chọn)")} aria-label={tr("Bản dịch")} value={example.translation.clone().unwrap_or_default()} oninput={change_translation}/>
                                     </div>
-                                    <button type="button" class="icon-button delete" title="Bỏ câu ví dụ" aria-label="Bỏ câu ví dụ" onclick={remove}>{icon("trash")}</button>
+                                    <button type="button" class="icon-button delete" title={tr("Bỏ câu ví dụ")} aria-label={tr("Bỏ câu ví dụ")} onclick={remove}>{icon("trash")}</button>
                                 </div> }
                             })}
                         </section>
                         <section class="dialog-section" ref={family_section}>
                             <div class="section-heading">
-                                <h3>{icon("link")}{"Gia đình từ"}</h3>
-                                <button type="button" class="button secondary" onclick={add_family}>{icon("plus")}{"Thêm dòng"}</button>
+                                <h3>{icon("link")}{tr("Gia đình từ")}</h3>
+                                <button type="button" class="button secondary" onclick={add_family}>{icon("plus")}{tr("Thêm dòng")}</button>
                             </div>
                             if !family_entries.is_empty() {
-                                <p class="hint">{"Nhập trực tiếp từ, cụm từ hoặc cách diễn đạt. Loại từ và nghĩa có thể để trống."}</p>
+                                <p class="hint">{tr("Nhập trực tiếp từ, cụm từ hoặc cách diễn đạt. Loại từ và nghĩa có thể để trống.")}</p>
                                 <div class="table-wrap">
-                                    <table class="word-table family-editor" aria-label="Thêm mục vào gia đình từ">
-                                        <thead><tr><th scope="col">{"Từ hoặc cụm từ"}</th><th scope="col">{"Loại từ"}</th><th scope="col">{"Nghĩa tiếng Việt"}</th><th scope="col" class="table-action">{"Xóa"}</th></tr></thead>
+                                    <table class="word-table family-editor" aria-label={tr("Thêm mục vào gia đình từ")}>
+                                        <thead><tr><th scope="col">{tr("Từ hoặc cụm từ")}</th><th scope="col">{tr("Loại từ")}</th><th scope="col">{tr("Nghĩa tiếng Việt")}</th><th scope="col" class="table-action">{tr("Xóa")}</th></tr></thead>
                                         <tbody>{for family_entries.iter().enumerate().map(|(index, draft)| {
                                             let word = edit_family(&family_entries, index, |draft| &mut draft.word);
                                             let pos = edit_family(&family_entries, index, |draft| &mut draft.pos);
@@ -310,10 +315,10 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                                                 }
                                             };
                                             html! {<tr>
-                                                <td><input type="text" maxlength="160" aria-label="Từ hoặc cụm từ liên kết" value={draft.word.clone()} oninput={word}/></td>
-                                                <td><input type="text" maxlength="160" aria-label="Loại từ liên kết" value={draft.pos.clone()} oninput={pos}/></td>
-                                                <td><input type="text" maxlength="3000" aria-label="Nghĩa của mục liên kết" value={draft.meaning.clone()} oninput={meaning}/></td>
-                                                <td class="table-action"><button type="button" class="icon-button delete" aria-label="Bỏ dòng liên kết" onclick={remove}>{icon("trash")}</button></td>
+                                                <td><input type="text" maxlength="160" aria-label={tr("Từ hoặc cụm từ liên kết")} value={draft.word.clone()} oninput={word}/></td>
+                                                <td><input type="text" maxlength="160" aria-label={tr("Loại từ liên kết")} value={draft.pos.clone()} oninput={pos}/></td>
+                                                <td><input type="text" maxlength="3000" aria-label={tr("Nghĩa của mục liên kết")} value={draft.meaning.clone()} oninput={meaning}/></td>
+                                                <td class="table-action"><button type="button" class="icon-button delete" aria-label={tr("Bỏ dòng liên kết")} onclick={remove}>{icon("trash")}</button></td>
                                             </tr>}
                                         })}</tbody>
                                     </table>
@@ -322,13 +327,13 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                             if let Some(target) = link.as_ref() {
                                 <div class="chosen-link">
                                     <span><strong>{target.word.clone()}</strong><span class="mini-pos">{target.pos.clone()}</span></span>
-                                    <button type="button" class="icon-button" aria-label="Bỏ lựa chọn" onclick={{let link = link.clone(); move |_| link.set(None)}}>{icon("close")}</button>
+                                    <button type="button" class="icon-button" aria-label={tr("Bỏ lựa chọn")} onclick={{let link = link.clone(); move |_| link.set(None)}}>{icon("close")}</button>
                                 </div>
-                                <p class="hint">{"Hai gia đình từ sẽ được hợp nhất khi lưu."}</p>
+                                <p class="hint">{tr("Hai gia đình từ sẽ được hợp nhất khi lưu.")}</p>
                             } else {
                                 <label class="search-field">{icon("search")}
-                                    <input type="search" aria-label="Tìm từ để liên kết" value={(*lookup).clone()} maxlength="300"
-                                        placeholder="Tìm từ đang có trong từ điển…" oninput={set_input(&lookup)} />
+                                    <input type="search" aria-label={tr("Tìm từ để liên kết")} value={(*lookup).clone()} maxlength="300"
+                                        placeholder={tr("Tìm từ đang có trong từ điển…")} oninput={set_input(&lookup)} />
                                 </label>
                                 if !matches.is_empty() {
                                     <div class="link-results">
@@ -344,7 +349,7 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                                         })}
                                     </div>
                                 } else if !lookup.trim().is_empty() {
-                                    <p class="hint">{"Chọn một mục từ trong kết quả tìm kiếm."}</p>
+                                    <p class="hint">{tr("Chọn một mục từ trong kết quả tìm kiếm.")}</p>
                                 }
                             }
                         </section>
@@ -352,8 +357,8 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                     if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
                 </div>
                 <div class="modal-actions">
-                    <button type="button" class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{"Hủy"}</button>
-                    <button type="submit" class="button primary" disabled={*busy}>{if *busy { "Đang lưu…" } else { "Lưu mục từ" }}</button>
+                    <button type="button" class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
+                    <button type="submit" class="button primary" disabled={*busy}>{if *busy { tr("Đang lưu…") } else { tr("Lưu mục từ") }}</button>
                 </div>
             </form>
         </Modal>
@@ -412,8 +417,101 @@ pub struct ImportProps {
     pub on_imported: Callback<String>,
 }
 
+const TEXT_IMPORT_SAMPLE: &str = "prove | v | /pruːv/ | chứng minh | prove-family | xác minh
+> Can you prove it? | Bạn có thể chứng minh điều đó không?
+proof | n | /pruːf/ | bằng chứng | prove-family | chứng cứ";
+
+const JSON_IMPORT_SAMPLE: &str = r#"{
+  "words": [
+    {
+      "word": "prove",
+      "pos": "v",
+      "ipa": "/pruːv/",
+      "meaning": "chứng minh",
+      "family_group": "prove-family",
+      "keywords": "xác minh",
+      "examples": [
+        {
+          "sentence": "Can you prove it?",
+          "translation": "Bạn có thể chứng minh điều đó không?"
+        }
+      ]
+    },
+    {
+      "word": "proof",
+      "pos": "n",
+      "ipa": "/pruːf/",
+      "meaning": "bằng chứng",
+      "family_group": "prove-family",
+      "keywords": "chứng cứ"
+    }
+  ]
+}"#;
+
+#[derive(Properties, PartialEq)]
+struct ImportGuideProps {
+    format: &'static str,
+}
+
+#[function_component(ImportGuide)]
+fn import_guide(props: &ImportGuideProps) -> Html {
+    let _locale = use_context::<Language>();
+    let copied = use_state(|| None::<bool>);
+    let (sample, format, label) = if props.format == "text" {
+        (TEXT_IMPORT_SAMPLE, tr("Văn bản"), tr("Mẫu văn bản"))
+    } else {
+        (JSON_IMPORT_SAMPLE, "JSON", tr("Mẫu JSON"))
+    };
+    let copy_prompt = {
+        let copied = copied.clone();
+        Callback::from(move |_| {
+            let prompt = trf(
+                "Hãy tạo danh sách 20 từ hoặc cụm từ tiếng Anh về [chủ đề] để nhập vào MTdic theo định dạng {} dưới đây. Với mỗi mục, hãy cung cấp loại từ, IPA, nghĩa tiếng Việt, một câu ví dụ tiếng Anh và bản dịch tiếng Việt. Dùng đúng cấu trúc của mẫu và chỉ trả về dữ liệu thô để tôi dán trực tiếp vào MTdic.",
+                &[format],
+            );
+            let prompt = format!("{prompt}\n\n{sample}");
+            let Some(window) = web_sys::window() else {
+                copied.set(Some(false));
+                return;
+            };
+            let clipboard = window.navigator().clipboard();
+            let copied = copied.clone();
+            let write = clipboard.write_text(&prompt);
+            spawn_local(async move {
+                copied.set(Some(JsFuture::from(write).await.is_ok()));
+            });
+        })
+    };
+
+    html! {
+        <div class="import-guide">
+            <p class="hint">
+                <strong>{tr("Cách nhanh nhất để nhập đúng định dạng")}</strong>
+                {" "}{tr("Sao chép prompt kèm mẫu vào ChatGPT (GPT) hoặc Gemini, thay [chủ đề] bằng chủ đề bạn muốn học. Dán kết quả vào ô Dữ liệu nhập rồi bấm Xem trước.")}
+            </p>
+            <div class="import-guide-actions">
+                <button type="button" class="button secondary" onclick={copy_prompt}>
+                    {tr("Sao chép prompt kèm mẫu")}
+                </button>
+                <span class="hint" role="status">
+                    {match *copied {
+                        Some(true) => tr("Đã sao chép."),
+                        Some(false) => tr("Không sao chép được. Bạn có thể chọn và sao chép mẫu bên dưới."),
+                        None => "",
+                    }}
+                </span>
+            </div>
+            <details>
+                <summary>{label}</summary>
+                <pre tabindex="0"><code>{sample}</code></pre>
+            </details>
+        </div>
+    }
+}
+
 #[function_component(ImportDialog)]
 pub fn import_dialog(props: &ImportProps) -> Html {
+    let _locale = use_context::<Language>();
     let format = use_state(|| "text");
     let content = use_state(String::new);
     let path = use_state(|| None::<String>);
@@ -464,18 +562,18 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                     match result {
                         Ok(result) => {
                             let values = [
-                                (result.added, "thêm mới"),
-                                (result.overwritten, "ghi đè"),
-                                (result.merged, "gộp"),
-                                (result.skipped, "bỏ qua"),
-                                (result.audio, "gắn MP3"),
+                                (result.added, tr("thêm mới")),
+                                (result.overwritten, tr("ghi đè")),
+                                (result.merged, tr("gộp")),
+                                (result.skipped, tr("bỏ qua")),
+                                (result.audio, tr("gắn MP3")),
                             ];
                             let summary: Vec<_> = values
                                 .iter()
                                 .filter(|(count, _)| *count > 0)
                                 .map(|(count, label)| format!("{count} {label}"))
                                 .collect();
-                            done.emit(format!("Đã nhập · {}.", summary.join(", ")));
+                            done.emit(trf("Đã nhập · {}.", &[&summary.join(", ")]));
                         }
                         Err(message) => error.set(Some(message)),
                     }
@@ -491,11 +589,11 @@ pub fn import_dialog(props: &ImportProps) -> Html {
     };
 
     html! {
-        <Modal title="Nhập hàng loạt" on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={tr("Nhập hàng loạt")} on_close={props.on_close.clone()} busy={*busy}>
             <div class="modal-body">
                 <fieldset class="form-fields" disabled={*busy}>
-                    <div class="format-tabs" aria-label="Định dạng nhập">
-                        { for [("text", "Văn bản"), ("json", "JSON")].into_iter().map(|(key, label)| {
+                    <div class="format-tabs" aria-label={tr("Định dạng nhập")}>
+                        { for [("text", tr("Văn bản")), ("json", "JSON")].into_iter().map(|(key, label)| {
                             let (format, content, path, preview, error) = (format.clone(), content.clone(), path.clone(), preview.clone(), error.clone());
                             let selected = *format == key;
                             let switch = move |_| {
@@ -506,21 +604,20 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                             html! {<button type="button" aria-pressed={selected.to_string()} class={classes!(selected.then_some("selected"))} onclick={switch}>{label}</button>}
                         })}
                     </div>
-                    <label>{"Dữ liệu nhập"}
-                        <textarea class="import-text" rows="6" value={(*content).clone()} oninput={edit_content}
-                            placeholder={if *format == "text" { "prove | v | /pruːv/ | chứng minh | prove-family\n> Can you prove it? | Bạn có thể chứng minh điều đó không?\nproof | n | /pruːf/ | bằng chứng | prove-family" }
-                            else { "{\"version\": \"1.0\", \"words\": [... ]}" }} />
+                    <ImportGuide key={*format} format={*format} />
+                    <label>{tr("Dữ liệu nhập")}
+                        <textarea class="import-text" rows="6" value={(*content).clone()} oninput={edit_content} />
                     </label>
                     <p class="hint">{if *format == "text" {
-                        "Mỗi mục một dòng theo thứ tự từ | loại từ | IPA | nghĩa | nhóm | từ khóa. Chỉ mặt chữ là bắt buộc, dòng ví dụ bắt đầu bằng >."
-                    } else { "Dán JSON theo định dạng sao lưu MTdic, hoặc chọn một tệp JSON." }}</p>
+                        tr("Mỗi mục một dòng theo thứ tự từ | loại từ | IPA | nghĩa | nhóm | từ khóa. Chỉ mặt chữ là bắt buộc, dòng ví dụ bắt đầu bằng >.")
+                    } else { tr("Dán JSON theo định dạng MTdic hoặc chọn một tệp JSON.") }}</p>
                     <div class="import-pickers">
-                        <button type="button" class="button secondary" onclick={file}>{icon("upload")}{"Chọn tệp"}</button>
+                        <button type="button" class="button secondary" onclick={file}>{icon("upload")}{tr("Chọn tệp")}</button>
                         if let Some(path) = path.as_ref() { <span class="picked" title={path.clone()}>{basename(path)}</span> }
-                        <button type="button" class="button secondary" onclick={folder}>{icon("folder")}{"Thư mục MP3"}</button>
+                        <button type="button" class="button secondary" onclick={folder}>{icon("folder")}{tr("Thư mục MP3")}</button>
                         if let Some(directory) = audio.as_ref() {
                             <span class="picked" title={directory.clone()}>{basename(directory)}</span>
-                            <button type="button" class="icon-button" aria-label="Bỏ thư mục MP3" onclick={{
+                            <button type="button" class="icon-button" aria-label={tr("Bỏ thư mục MP3")} onclick={{
                                 let audio = audio.clone(); let preview = preview.clone();
                                 move |_| { audio.set(None); preview.set(None); }
                             }}>{icon("close")}</button>
@@ -528,17 +625,17 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                     </div>
                     if let Some(report) = preview.as_ref() {
                         <section class="import-preview">
-                            <h3>{"Xem trước"}</h3>
-                            <p>{format!("{} mục từ · {} mới · {} đã tồn tại", report.total, report.added, report.existing)}</p>
+                            <h3>{tr("Xem trước")}</h3>
+                            <p>{trf("{} mục từ · {} mới · {} đã tồn tại", &[&report.total.to_string(), &report.added.to_string(), &report.existing.to_string()])}</p>
                             if report.existing > 0 {
                                 <p class="hint">{report.conflicts.iter().map(|item| format!("{} ({})", item.word, item.pos)).collect::<Vec<_>>().join(", ")}
                                     {if report.existing > report.conflicts.len() { "…" } else { "" }}</p>
                                 <fieldset class="conflict-options">
-                                    <legend>{"Với từ đã tồn tại"}</legend>
+                                    <legend>{tr("Với từ đã tồn tại")}</legend>
                                     {for [
-                                        ("skip", "Bỏ qua", "Giữ nguyên mục từ."),
-                                        ("overwrite", "Ghi đè", "Thay IPA, nghĩa, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại."),
-                                        ("merge", "Gộp", "Thêm ví dụ mới và gán nhóm cho từ chưa có nhóm."),
+                                        ("skip", tr("Bỏ qua"), tr("Giữ nguyên mục từ.")),
+                                        ("overwrite", tr("Ghi đè"), tr("Thay IPA, nghĩa, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại.")),
+                                        ("merge", tr("Gộp"), tr("Thêm ví dụ mới và gán nhóm cho từ chưa có nhóm.")),
                                     ].into_iter().map(|(key, title, explanation)| {
                                         let change = { let mode = mode.clone(); move |_| mode.set(key) };
                                         html! {<label><input type="radio" name="conflict" value={key} checked={*mode == key} onchange={change}/>
@@ -552,10 +649,10 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                 if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
             </div>
             <div class="modal-actions">
-                <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{"Hủy"}</button>
+                <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
                 <button class="button primary" disabled={*busy || (path.is_none() && content.trim().is_empty())
                     || preview.as_ref().is_some_and(|report| report.total == 0)} onclick={run}>
-                    {if *busy { "Đang xử lý…" } else if preview.is_some() { "Nhập mục từ" } else { "Xem trước" }}
+                    {if *busy { tr("Đang xử lý…") } else if preview.is_some() { tr("Nhập mục từ") } else { tr("Xem trước") }}
                 </button>
             </div>
         </Modal>
@@ -607,6 +704,7 @@ pub struct DeleteProps {
 
 #[function_component(DeleteDialog)]
 pub fn delete_dialog(props: &DeleteProps) -> Html {
+    let _locale = use_context::<Language>();
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
     let delete = {
@@ -628,14 +726,14 @@ pub fn delete_dialog(props: &DeleteProps) -> Html {
         })
     };
     html! {
-        <Modal title="Xóa mục từ?" on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={tr("Xóa mục từ?")} on_close={props.on_close.clone()} busy={*busy}>
             <div class="modal-body">
-                <p>{format!("Xóa {} ({}) cùng các câu ví dụ của mục từ này?", props.word, props.pos)}</p>
+                <p>{if props.pos.is_empty() { trf("Xóa {} cùng các câu ví dụ của mục từ này?", &[&props.word]) } else { trf("Xóa {} ({}) cùng các câu ví dụ của mục từ này?", &[&props.word, &props.pos]) }}</p>
                 if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
             </div>
             <div class="modal-actions">
-                <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{"Hủy"}</button>
-                <button class="button danger" disabled={*busy} onclick={delete}>{"Xóa mục từ"}</button>
+                <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
+                <button class="button danger" disabled={*busy} onclick={delete}>{tr("Xóa mục từ")}</button>
             </div>
         </Modal>
     }

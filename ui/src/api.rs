@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
@@ -17,7 +18,7 @@ fn message(error: JsValue) -> String {
                 .dyn_ref::<js_sys::Error>()
                 .map(|error| String::from(error.message()))
         })
-        .unwrap_or_else(|| "Không thể kết nối với ứng dụng desktop.".to_owned())
+        .unwrap_or_else(|| tr("Không thể kết nối với ứng dụng desktop.").to_owned())
 }
 
 async fn invoke<T: DeserializeOwned>(command: &str, args: Value) -> Result<T, String> {
@@ -30,11 +31,24 @@ async fn invoke<T: DeserializeOwned>(command: &str, args: Value) -> Result<T, St
 }
 
 pub async fn dictionary<T: DeserializeOwned>(action: &str, args: Value) -> Result<T, String> {
-    invoke("dictionary", json!({ "action": action, "args": args })).await
+    invoke("dictionary", json!({ "action": action, "args": args }))
+        .await
+        .map_err(crate::i18n::error)
+}
+
+pub async fn audio_batch(start: bool) -> Result<crate::audio_batch::Status, String> {
+    invoke("audio_batch", json!({ "start": start }))
+        .await
+        .map_err(crate::i18n::error)
 }
 
 pub async fn choose(kind: &str) -> Result<Option<String>, String> {
-    invoke("choose_path", json!({ "kind": kind })).await
+    invoke(
+        "choose_path",
+        json!({ "kind": kind, "language": crate::i18n::current().code() }),
+    )
+    .await
+    .map_err(crate::i18n::error)
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -106,6 +120,7 @@ pub struct Id {
 pub struct Audio {
     pub mime: String,
     pub data: String,
+    pub attached: bool,
 }
 
 #[derive(Clone, Deserialize)]

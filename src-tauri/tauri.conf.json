@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MTdic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "vn.mtdic.desktop",
   "build": {
     "beforeDevCommand": {
@@ -35,11 +35,14 @@
     "active": true,
     "targets": ["deb"],
     "category": "Education",
-    "shortDescription": "Từ điển Anh–Việt offline",
+    "publisher": "bindev",
+    "homepage": "https://github.com/binanddev/MTdic-",
+    "shortDescription": "Personal offline English–Vietnamese dictionary",
+    "longDescription": "Tiếng Việt\nMTdic là từ điển Anh–Việt cá nhân cho Ubuntu. Tra từ, tạo danh sách từ vựng, ghi chú và ôn tập. Dữ liệu được lưu trên máy để dùng ngoại tuyến. Phát âm bằng Kokoro cần Internet ở lần đầu để tải mô hình và môi trường chạy. Các MP3 đã tạo có thể phát ngoại tuyến. MTdic do bindev phát triển.\n\nEnglish\nMTdic is a personal English–Vietnamese dictionary for Ubuntu. Look up words, build vocabulary lists, take notes, and review. Data is stored on your device for offline use. Kokoro pronunciation needs internet access on first use to download the model and runtime. Generated MP3s can be played offline. Created by bindev.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/256x256.png"],
     "linux": {
       "deb": {
-        "depends": ["libsqlite3-0", "espeak-ng", "gstreamer1.0-plugins-good"]
+        "depends": ["libsqlite3-0", "espeak-ng", "ffmpeg", "gstreamer1.0-plugins-good", "wget", "ca-certificates"]
       }
     }
   }

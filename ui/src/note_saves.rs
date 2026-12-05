@@ -141,7 +141,7 @@ impl NoteSaves {
             {
                 let drafts = self.0.borrow();
                 if let Some(error) = drafts.values().find_map(|draft| draft.error.as_ref()) {
-                    return Err(format!("Chưa lưu được ghi chú: {error}"));
+                    return Err(crate::i18n::trf("Chưa lưu được ghi chú: {}", &[error]));
                 }
                 if !drafts.values().any(|draft| draft.running || draft.dirty) {
                     return Ok(());

@@ -11,7 +11,7 @@ use std::{
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::study;
+use crate::{lists, study};
 
 use crate::dictionary::{
     example_key, examples, existing, field, group, insert_examples, insert_word, now, prune_audio,
@@ -31,6 +31,8 @@ struct Backup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exported_at: Option<String>,
     words: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lists: Vec<lists::BackupList>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     family_aliases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -147,6 +149,7 @@ fn parse(args: &Import) -> AppResult<Backup> {
             version: version(),
             exported_at: None,
             words: parse_text(content)?,
+            lists: Vec::new(),
             family_aliases: BTreeMap::new(),
             audio: BTreeMap::new(),
         },
@@ -390,6 +393,7 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
     for (alias, primary) in &backup.family_aliases {
         add_alias(&tx, primary, alias)?;
     }
+    lists::restore(&tx, &backup.lists)?;
     prune_audio(&tx)?;
     tx.commit()?;
     Ok(serde_json::to_value(counts)?)
@@ -409,7 +413,7 @@ pub fn export(db: &mut Connection, database: &Path, args: Export) -> AppResult<V
 }
 
 pub fn clear(db: &mut Connection, args: Clear) -> AppResult<Value> {
-    if args.confirmation.trim() != "XÓA" {
+    if !matches!(args.confirmation.trim(), "XÓA" | "DELETE") {
         return Err("Nhập XÓA để xác nhận xóa từ điển.".into());
     }
     fs::create_dir_all(&args.directory)?;
@@ -427,7 +431,7 @@ pub fn clear(db: &mut Connection, args: Clear) -> AppResult<Value> {
             target.display()
         )
     })?;
-    tx.execute_batch("DELETE FROM words; DELETE FROM family_groups; DELETE FROM audio_assets;")?;
+    tx.execute_batch("DELETE FROM word_lists; DELETE FROM words; DELETE FROM family_groups; DELETE FROM audio_assets;")?;
     tx.commit()?;
     Ok(json!({ "total": backup.words.len(), "path": target }))
 }
@@ -498,6 +502,7 @@ fn read_backup(db: &Connection) -> AppResult<Backup> {
         exported_at: Some(OffsetDateTime::now_utc().format(&Rfc3339)?),
         words,
         family_aliases: aliases,
+        lists: lists::backup(db)?,
         audio,
     })
 }

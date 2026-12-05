@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use pulldown_cmark::{html, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
@@ -87,7 +88,7 @@ fn copy_safe(doc: &Document, from: &Node, to: &Node, depth: u8) {
         };
         let _ = output.set_attribute("type", "checkbox");
         let _ = output.set_attribute("contenteditable", "false");
-        let _ = output.set_attribute("aria-label", "Đánh dấu việc cần làm");
+        let _ = output.set_attribute("aria-label", tr("Đánh dấu việc cần làm"));
         if input.checked() {
             let _ = output.set_attribute("checked", "");
         }

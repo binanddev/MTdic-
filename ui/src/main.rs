@@ -1,9 +1,16 @@
+use crate::i18n::{tr, trf, Language};
 mod api;
+mod audio_batch;
 mod dialogs;
+mod i18n;
 mod learning;
 mod note_document;
 mod note_saves;
 mod notes;
+mod settings;
+mod word_completion;
+mod word_lists;
+mod word_management;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -12,12 +19,14 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dialogs::{EditDialog, ImportDialog};
 use gloo_timers::callback::Timeout;
 use serde_json::json;
+use settings::Preferences;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{Blob, BlobPropertyBag, HtmlAudioElement, HtmlInputElement, HtmlSelectElement, Url};
 use yew::prelude::*;
 
 pub fn icon(name: &str) -> Html {
     let lines = match name {
+        "bookmark" => "M6 4h12v16l-6-4-6 4V4Z",
         "study" => "M3 8l9-4 9 4-9 4-9-4Zm4 2v6c3 2 7 2 10 0v-6m4-2v7",
         "settings" => "M4 6h16M4 12h16M4 18h16m-12-2v4m8-10v4M8 4v4",
         "book" => "M12 6c-3-2-6-3-9-2v15c3-1 6 0 9 2 3-2 6-3 9-2V4c-3-1-6 0-9 2Zm0 0v15",
@@ -33,6 +42,8 @@ pub fn icon(name: &str) -> Html {
         "chevron" => "m9 6 6 6-6 6",
         "back" => "m14 6-6 6 6 6",
         "folder" => "M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z",
+        "table" => "M3 5h18v14H3zM3 10h18M3 14.5h18M10 10v9",
+        "save" => "M4 4h13l3 3v13H4zM8 4v5h8V4M8 20v-7h8v7",
         _ => "",
     };
     html! { <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none"
@@ -43,15 +54,15 @@ pub fn icon(name: &str) -> Html {
 
 pub fn pos_label(pos: &str) -> &str {
     match pos {
-        "n" => "Danh từ",
-        "v" => "Động từ",
-        "adj" => "Tính từ",
-        "adv" => "Trạng từ",
-        "prep" => "Giới từ",
-        "pron" => "Đại từ",
-        "conj" => "Liên từ",
-        "interj" => "Thán từ",
-        "det" => "Từ hạn định",
+        "n" => tr("Danh từ"),
+        "v" => tr("Động từ"),
+        "adj" => tr("Tính từ"),
+        "adv" => tr("Trạng từ"),
+        "prep" => tr("Giới từ"),
+        "pron" => tr("Đại từ"),
+        "conj" => tr("Liên từ"),
+        "interj" => tr("Thán từ"),
+        "det" => tr("Từ hạn định"),
         _ => pos,
     }
 }
@@ -68,6 +79,17 @@ enum Dialog {
     Delete(Word),
     Study,
     Clear,
+    SaveToList(Word),
+    Settings,
+    AudioBatch,
+}
+
+#[derive(Clone, PartialEq)]
+enum View {
+    Dictionary,
+    Lists,
+    List(String),
+    ManageWords,
 }
 
 #[derive(Default)]
@@ -111,19 +133,20 @@ async fn play(
         }
         let bytes = STANDARD
             .decode(audio.data)
-            .map_err(|_| "Dữ liệu âm thanh không hợp lệ.")?;
+            .map_err(|_| tr("Dữ liệu âm thanh không hợp lệ."))?;
         let parts = js_sys::Array::new();
         parts.push(&js_sys::Uint8Array::from(bytes.as_slice()));
         let props = BlobPropertyBag::new();
         props.set_type(&audio.mime);
         let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &props)
-            .map_err(|_| "Không thể chuẩn bị âm thanh.")?;
-        let url = Url::create_object_url_with_blob(&blob).map_err(|_| "Không thể mở âm thanh.")?;
+            .map_err(|_| tr("Không thể chuẩn bị âm thanh."))?;
+        let url =
+            Url::create_object_url_with_blob(&blob).map_err(|_| tr("Không thể mở âm thanh."))?;
         let sound = match HtmlAudioElement::new_with_src(&url) {
             Ok(sound) => sound,
             Err(_) => {
                 let _ = Url::revoke_object_url(&url);
-                return Err("Không thể mở trình phát âm thanh.".into());
+                return Err(tr("Không thể mở trình phát âm thanh.").into());
             }
         };
         *player.borrow_mut() = Some((sound.clone(), url));
@@ -136,8 +159,8 @@ async fn play(
             return Ok(());
         }
         stop(&mut player.borrow_mut());
-        if audio.mime != "audio/mpeg" {
-            return Err("Không phát được giọng đọc. Hãy kiểm tra thiết bị âm thanh.".into());
+        if !audio.attached || tts_only {
+            return Err(tr("Không phát được giọng đọc. Hãy kiểm tra thiết bị âm thanh.").into());
         }
         tts_only = true;
     }
@@ -149,6 +172,8 @@ struct WordTableProps {
     label: &'static str,
     #[prop_or(false)]
     show_count: bool,
+    #[prop_or_default]
+    on_save: Option<Callback<Word>>,
     on_open: Callback<String>,
 }
 
@@ -162,31 +187,39 @@ fn display_field(value: &str) -> &str {
 
 #[function_component(WordTable)]
 fn word_table(props: &WordTableProps) -> Html {
+    let _locale = use_context::<Language>();
     html! {
         <div class="table-wrap">
             <table class="word-table" aria-label={props.label}>
                 <thead><tr>
-                    <th scope="col">{"Từ"}</th>
-                    <th scope="col">{"Loại từ"}</th>
-                    <th scope="col">{"Nghĩa tiếng Việt"}</th>
-                    if props.show_count { <th scope="col" class="lookup-total">{"Lượt tra"}</th> }
-                    <th scope="col" class="table-action">{"Hành động"}</th>
+                    <th scope="col">{tr("Từ")}</th>
+                    <th scope="col">{tr("Loại từ")}</th>
+                    <th scope="col">{tr("Nghĩa tiếng Việt")}</th>
+                    if props.show_count { <th scope="col" class="lookup-total">{tr("Lượt tra")}</th> }
+                    <th scope="col" class="table-action">{tr("Hành động")}</th>
                 </tr></thead>
                 <tbody>{for props.words.iter().cloned().map(|row| {
                     let on_open = props.on_open.reform({ let id = row.id.clone(); move |_| id.clone() });
-                    let label = format!("Xem {}", row.word);
-                    html! { <tr key={row.id}>
-                        <th scope="row"><span lang="en">{row.word}</span>
-                            if let Some(kind) = row.match_kind {
-                                <small>{if kind == "related" { "Liên quan" } else { "Gần đúng" }}</small>
+                    let label = trf("Xem {}", &[&row.word]);
+                    html! { <tr key={row.id.clone()}>
+                        <th scope="row"><span lang="en">{row.word.clone()}</span>
+                            if let Some(kind) = row.match_kind.as_deref() {
+                                <small>{if kind == "related" { tr("Liên quan") } else { tr("Gần đúng") }}</small>
                             }
                         </th>
                         <td>{display_field(&row.pos)}</td>
                         <td>{display_field(&row.meaning)}</td>
                         if props.show_count { <td class="lookup-total">{row.lookup_count.unwrap_or_default()}</td> }
-                        <td class="table-action"><button class="table-link" aria-label={label} onclick={on_open}>
-                            {"Xem"}{icon("chevron")}
-                        </button></td>
+                        <td class="table-action">
+                            if let Some(save) = props.on_save.as_ref() {
+                                <button class="icon-button result-save" title={tr("Lưu vào danh sách")}
+                                    aria-label={trf("Thêm {} vào danh sách", &[&row.word])}
+                                    onclick={save.reform({let row=row.clone(); move |_| row.clone()})}>{icon("bookmark")}</button>
+                            }
+                            <button class="table-link" aria-label={label} onclick={on_open}>
+                                {tr("Xem")}{icon("chevron")}
+                            </button>
+                        </td>
                     </tr>}
                 })}</tbody>
             </table>
@@ -194,8 +227,19 @@ fn word_table(props: &WordTableProps) -> Html {
     }
 }
 
+#[derive(Properties, PartialEq)]
+struct AppProps {
+    preferences: Preferences,
+    on_preferences: Callback<Preferences>,
+}
+
 #[function_component(App)]
-fn app() -> Html {
+fn app(props: &AppProps) -> Html {
+    let _locale = use_context::<Language>();
+    let view = use_state_eq(|| View::Dictionary);
+    let return_list = use_state(|| None::<String>);
+    let show_families = use_state_eq(|| false);
+
     let query = use_state(String::new);
     let scope = use_state(String::new);
     let show_results = use_state(|| false);
@@ -209,6 +253,7 @@ fn app() -> Html {
     let notice = use_state(|| None::<(String, bool)>);
     let player = use_mut_ref(|| None::<(HtmlAudioElement, String)>);
     let play_generation = use_memo((), |_| Cell::new(0_u64));
+    let audio_pending = use_state_eq(|| false);
     let exporting = use_state(|| false);
     let data_menu = use_state(|| false);
     let note_saves = use_memo((), |_| note_saves::NoteSaves::default());
@@ -266,8 +311,10 @@ fn app() -> Html {
     {
         let player = player.clone();
         let play_generation = play_generation.clone();
+        let audio_pending = audio_pending.clone();
         use_effect_with((*selected).clone(), move |_| {
             play_generation.set(play_generation.get() + 1);
+            audio_pending.set(false);
             stop(&mut player.borrow_mut());
         });
     }
@@ -381,18 +428,31 @@ fn app() -> Html {
         let player = player.clone();
         let notice = notice.clone();
         let latest = play_generation.clone();
+        let audio_pending = audio_pending.clone();
         Callback::from(move |(word, example): (String, Option<String>)| {
             let player = player.clone();
             let notice = notice.clone();
             let latest = latest.clone();
+            let audio_pending = audio_pending.clone();
             let generation = latest.get() + 1;
             latest.set(generation);
+            audio_pending.set(false);
             stop(&mut player.borrow_mut());
             spawn_local(async move {
-                if let Err(error) =
-                    play(&word, example.as_deref(), generation, &latest, &player).await
-                {
-                    if latest.get() == generation {
+                let waiting = {
+                    let audio_pending = audio_pending.clone();
+                    let latest = latest.clone();
+                    Timeout::new(400, move || {
+                        if latest.get() == generation {
+                            audio_pending.set(true);
+                        }
+                    })
+                };
+                let result = play(&word, example.as_deref(), generation, &latest, &player).await;
+                drop(waiting);
+                if latest.get() == generation {
+                    audio_pending.set(false);
+                    if let Err(error) = result {
                         notice.set(Some((error, true)));
                     }
                 }
@@ -411,14 +471,16 @@ fn app() -> Html {
         let revision = revision.clone();
         let dialog = dialog.clone();
         let notice = notice.clone();
+        let view = view.clone();
         Callback::from(move |id| {
+            view.set(View::Dictionary);
             query.set(String::new());
             show_results.set(false);
             page.set(0);
             navigate.emit(id);
             revision.dispatch(());
             dialog.set(None);
-            notice.set(Some(("Đã lưu mục từ.".into(), false)));
+            notice.set(Some((tr("Đã lưu mục từ.").into(), false)));
         })
     };
     let on_imported = {
@@ -457,9 +519,9 @@ fn app() -> Html {
                 .await;
                 match result {
                     Ok(Some(report)) => notice.set(Some((
-                        format!(
+                        trf(
                             "Đã sao lưu {} mục từ và {} tệp MP3.",
-                            report.total, report.audio
+                            &[&report.total.to_string(), &report.audio.to_string()],
                         ),
                         false,
                     ))),
@@ -472,13 +534,26 @@ fn app() -> Html {
     };
 
     let on_study_open = {
-        let (dialog, navigate, show_results) =
-            (dialog.clone(), navigate.clone(), show_results.clone());
+        let (dialog, navigate, show_results, view, return_list) = (
+            dialog.clone(),
+            navigate.clone(),
+            show_results.clone(),
+            view.clone(),
+            return_list.clone(),
+        );
         Callback::from(move |id| {
             dialog.set(None);
             show_results.set(false);
+            if let View::List(list) = &*view {
+                return_list.set(Some(list.clone()));
+            }
+            view.set(View::Dictionary);
             navigate.emit(id);
         })
+    };
+    let select_list = {
+        let view = view.clone();
+        Callback::from(move |list: Option<String>| view.set(list.map_or(View::Lists, View::List)))
     };
     let refresh = {
         let revision = revision.clone();
@@ -496,8 +571,11 @@ fn app() -> Html {
             history.clone(),
             show_results.clone(),
         );
+        let (view, return_list) = (view.clone(), return_list.clone());
         let note_saves = note_saves.clone();
         Callback::from(move |report: Cleared| {
+            view.set(View::Dictionary);
+            return_list.set(None);
             note_saves.invalidate_saved();
             dialog.set(None);
             selected.set(None);
@@ -508,9 +586,9 @@ fn app() -> Html {
             show_results.set(false);
             revision.dispatch(());
             notice.set(Some((
-                format!(
+                trf(
                     "Đã xóa {} mục từ. Bản sao đã lưu tại {}.",
-                    report.total, report.path
+                    &[&report.total.to_string(), &report.path],
                 ),
                 false,
             )));
@@ -565,6 +643,11 @@ fn app() -> Html {
                 });
             })
         };
+        let save_to_list = {
+            let dialog = dialog.clone();
+            let word = detail.entry.clone();
+            Callback::from(move |_| dialog.set(Some(Dialog::SaveToList(word.clone()))))
+        };
         let delete = {
             let dialog = dialog.clone();
             let word = detail.entry.clone();
@@ -581,31 +664,33 @@ fn app() -> Html {
                         </div>
                         <div class="pronunciation">
                             if !detail.ipa.is_empty() { <span class="ipa">{detail.ipa}</span> }
-                            <button class="audio-button" aria-label="Phát âm mục từ" title="Phát âm mục từ" onclick={sound}>{icon("audio")}</button>
-                            if detail.has_audio { <span class="audio-note">{"MP3 cục bộ"}</span> }
+                            <button class="audio-button" aria-label={tr("Phát âm mục từ")} title={tr("Phát âm mục từ")} onclick={sound}>{icon("audio")}</button>
+                            if detail.has_audio { <span class="audio-note">{tr("MP3 cục bộ")}</span> }
                         </div>
                     </div>
                     <div class="edit-actions">
-                        <button class="button secondary" onclick={edit}>{icon("edit")}{"Sửa"}</button>
-                        <button class="icon-button delete" aria-label="Xóa mục từ" title="Xóa mục từ" onclick={delete}>{icon("trash")}</button>
+                        <button class="button secondary save-list" title={tr("Lưu vào danh sách")} aria-label={tr("Lưu vào danh sách")}
+                            onclick={save_to_list}>{icon("bookmark")}<span>{tr("Lưu vào danh sách")}</span></button>
+                        <button class="button secondary" onclick={edit}>{icon("edit")}{tr("Sửa")}</button>
+                        <button class="icon-button delete" aria-label={tr("Xóa mục từ")} title={tr("Xóa mục từ")} onclick={delete}>{icon("trash")}</button>
                     </div>
                 </div>
                 <div class="entry-study-meta">
-                    <span title="Tính khi mở mục từ từ kết quả tìm kiếm">{format!("{} lượt tra", detail.lookup_count)}</span>
+                    <span title={tr("Tính khi mở mục từ từ kết quả tìm kiếm")}>{trf("{} lượt tra", &[&detail.lookup_count.to_string()])}</span>
                     <button class="table-link" disabled={*setting_preference} onclick={toggle_suggestions}>
-                        {if detail.suggestions_enabled { "Tắt gợi ý học từ này" } else { "Bật lại gợi ý học" }}
+                        {if detail.suggestions_enabled { tr("Tắt gợi ý học từ này") } else { tr("Bật lại gợi ý học") }}
                     </button>
                 </div>
                 <section class="entry-section definition">
-                    <h2>{"Nghĩa tiếng Việt"}</h2>
-                    if meaning.is_empty() { <p class="missing-definition">{"Chưa có nghĩa."}</p> } else { <p>{meaning}</p> }
+                    <h2>{tr("Nghĩa tiếng Việt")}</h2>
+                    if meaning.is_empty() { <p class="missing-definition">{tr("Chưa có nghĩa.")}</p> } else { <p>{meaning}</p> }
                     if !detail.keywords.is_empty() {
-                        <div class="entry-keywords"><strong>{"Từ khóa liên quan"}</strong>{detail.keywords}</div>
+                        <div class="entry-keywords"><strong>{tr("Từ khóa liên quan")}</strong><span>{detail.keywords}</span></div>
                     }
                 </section>
                 if !detail.examples.is_empty() {
                 <section class="entry-section">
-                    <h2>{"Câu ví dụ"}</h2>
+                    <h2>{tr("Câu ví dụ")}</h2>
                     <div class="examples">
                             { for detail.examples.into_iter().map(|example| {
                                 let sound = play_sound.reform({
@@ -615,7 +700,7 @@ fn app() -> Html {
                                 });
                                 html! {
                                     <div class="example" key={example.id.unwrap_or_default()}>
-                                        <button class="audio-button small" aria-label="Đọc câu ví dụ" title="Đọc câu ví dụ" onclick={sound}>{icon("audio")}</button>
+                                        <button class="audio-button small" aria-label={tr("Đọc câu ví dụ")} title={tr("Đọc câu ví dụ")} onclick={sound}>{icon("audio")}</button>
                                         <div>
                                             <p lang="en" class="sentence">{example.sentence}</p>
                                             if let Some(translation) = example.translation { <p class="translation">{translation}</p> }
@@ -628,13 +713,13 @@ fn app() -> Html {
                 }
                 <section class="entry-section family">
                     <div class="section-heading">
-                        <h2>{"Gia đình từ"}</h2>
-                        <button class="button secondary" onclick={add_relation}>{icon("plus")}{"Thêm liên kết"}</button>
+                        <h2>{tr("Gia đình từ")}</h2>
+                        <button class="button secondary" onclick={add_relation}>{icon("plus")}{tr("Thêm liên kết")}</button>
                     </div>
                     if detail.family.is_empty() {
-                        <p class="muted">{"Chưa có từ hoặc cụm từ liên kết."}</p>
+                        <p class="muted">{tr("Chưa có từ hoặc cụm từ liên kết.")}</p>
                     } else {
-                        <WordTable words={detail.family} label="Gia đình từ" on_open={navigate.clone()}/>
+                        <WordTable words={detail.family} label={tr("Gia đình từ")} on_open={navigate.clone()}/>
                     }
                 </section>
                 </div>
@@ -646,108 +731,155 @@ fn app() -> Html {
         html! { <section class="entry-card empty-detail">
             <div class="empty-icon">{icon("book")}</div>
             if selected.is_some() {
-                <h1>{"Đang mở mục từ…"}</h1>
+                <h1>{tr("Đang mở mục từ…")}</h1>
             } else {
-                <h1>{"Chọn một mục từ"}</h1>
-                <p>{"Nhập từ khóa để tra cứu hoặc thêm mục từ mới."}</p>
+                <h1>{tr("Chọn một mục từ")}</h1>
+                <p>{tr("Nhập từ khóa để tra cứu hoặc thêm mục từ mới.")}</p>
             }
         </section> }
     };
+
+    let list_id = match &*view {
+        View::List(id) => Some(id.clone()),
+        _ => None,
+    };
+    let list_key = list_id.clone().unwrap_or_default();
 
     html! {
         <>
             <header class="app-header">
                 <div class="brand">
                     <img class="brand-mark" src="/128x128.png" alt="" width="38" height="38" />
-                    <div><strong>{"MTdic"}</strong><span>{"Từ điển Anh–Việt"}</span></div>
+                    <div><strong>{"MTdic"}</strong><span>{tr("Từ điển Anh–Việt")}</span></div>
                 </div>
                 <div class="header-actions">
+                    if *view != View::Dictionary {
+                        <button class="button secondary" onclick={{let (view, return_list)=(view.clone(),return_list.clone());
+                            move |_| { return_list.set(None); view.set(View::Dictionary); }}}>
+                            {icon("book")}<span>{tr("Từ điển")}</span>
+                        </button>
+                    }
+                    <button class="button secondary page-nav" aria-current={matches!(&*view, View::Lists | View::List(_)).then_some("page")}
+                        onclick={{ let (view, return_list)=(view.clone(),return_list.clone());
+                            move |_| {return_list.set(None);view.set(View::Lists);} }}>
+                        {icon("bookmark")}<span>{tr("Danh sách từ")}</span>
+                    </button>
+                    <button class="button secondary page-nav" aria-current={(*view == View::ManageWords).then_some("page")}
+                        onclick={{ let (view, return_list)=(view.clone(),return_list.clone());
+                            move |_| {return_list.set(None);view.set(View::ManageWords);} }}>
+                        {icon("table")}<span>{tr("Quản lý từ")}</span>
+                    </button>
                     <button class="button secondary" onclick={{ let dialog = dialog.clone(); move |_| dialog.set(Some(Dialog::Study)) }}>
-                        {icon("study")}<span>{"Học từ"}</span>
+                        {icon("study")}<span>{tr("Học từ")}</span>
                     </button>
                     <div class="data-menu" onkeydown={{let data_menu = data_menu.clone(); move |event: KeyboardEvent| {
                         if event.key() == "Escape" { data_menu.set(false); }
                     }}}>
                         <button class="button secondary" aria-expanded={data_menu.to_string()} onclick={{
                             let data_menu = data_menu.clone(); move |_| data_menu.set(!*data_menu)
-                        }}>{icon("settings")}<span>{"Dữ liệu"}</span></button>
+                        }}>{icon("folder")}<span>{tr("Dữ liệu")}</span></button>
                         if *data_menu {
-                            <div class="data-actions" role="group" aria-label="Quản lý dữ liệu">
+                            <div class="data-actions" role="group" aria-label={tr("Quản lý dữ liệu")}>
                                 <button onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::Import));
-                                }}}>{icon("upload")}{"Nhập từ"}</button>
+                                }}}>{icon("upload")}{tr("Nhập từ")}</button>
+                                <button onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
+                                    data_menu.set(false); dialog.set(Some(Dialog::AudioBatch));
+                                }}}>{icon("audio")}{tr("Tạo âm thanh hàng loạt")}</button>
                                 <button disabled={*exporting} onclick={{let data_menu = data_menu.clone(); let export = export.clone(); move |event| {
                                     data_menu.set(false); export.emit(event);
-                                }}}>{icon("download")}{"Sao lưu JSON"}</button>
+                                }}}>{icon("download")}{tr("Sao lưu JSON")}</button>
                                 <button class="clear-action" onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::Clear));
-                                }}}>{icon("trash")}{"Xóa toàn bộ từ điển"}</button>
+                                }}}>{icon("trash")}{tr("Xóa toàn bộ từ điển")}</button>
                             </div>
                         }
                     </div>
                     <button class="button primary" onclick={{ let dialog = dialog.clone(); move |_| dialog.set(Some(Dialog::Add)) }}>
-                        {icon("plus")}<span>{"Thêm từ"}</span>
+                        {icon("plus")}<span>{tr("Thêm từ")}</span>
                     </button>
+                    <button class="icon-button" title={tr("Cài đặt")} aria-label={tr("Cài đặt")}
+                        onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
+                            data_menu.set(false); dialog.set(Some(Dialog::Settings));
+                        }}}>{icon("settings")}</button>
                 </div>
             </header>
-            <main class="workspace">
+            <main class={classes!("workspace", (*view == View::ManageWords).then_some("management-workspace"))}>
+            if *view == View::Dictionary {
                 <div class="lookup">
                     <label class="search-field">
                         {icon("search")}
-                        <input type="search" placeholder="Tìm từ, nghĩa, IPA hoặc câu ví dụ…" aria-label="Tìm trong từ điển"
+                        <input type="search" placeholder={tr("Tìm từ, nghĩa, IPA hoặc câu ví dụ…")} aria-label={tr("Tìm trong từ điển")}
                             maxlength="300" value={(*query).clone()} oninput={on_query} onkeydown={search_keyboard}
                             onfocus={{let query = query.clone(); let show_results = show_results.clone();
                                 move |_| if !query.trim().is_empty() { show_results.set(true); } }} />
                     </label>
-                    <select class="filter" aria-label="Trường tìm kiếm" onchange={on_scope}>
-                        <option value="" selected={scope.is_empty()}>{"Tất cả các trường"}</option>
-                        <option value="word" selected={*scope == "word"}>{"Từ hoặc cụm từ"}</option>
-                        <option value="meaning" selected={*scope == "meaning"}>{"Nghĩa và từ khóa"}</option>
-                        <option value="examples" selected={*scope == "examples"}>{"Câu ví dụ"}</option>
-                        <option value="details" selected={*scope == "details"}>{"IPA và loại từ"}</option>
-                        <option value="notes" selected={*scope == "notes"}>{"Ghi chú"}</option>
+                    <select class="filter" aria-label={tr("Trường tìm kiếm")} onchange={on_scope}>
+                        <option value="" selected={scope.is_empty()}>{tr("Tất cả các trường")}</option>
+                        <option value="word" selected={*scope == "word"}>{tr("Từ hoặc cụm từ")}</option>
+                        <option value="meaning" selected={*scope == "meaning"}>{tr("Nghĩa và từ khóa")}</option>
+                        <option value="examples" selected={*scope == "examples"}>{tr("Câu ví dụ")}</option>
+                        <option value="details" selected={*scope == "details"}>{tr("IPA và loại từ")}</option>
+                        <option value="notes" selected={*scope == "notes"}>{tr("Ghi chú")}</option>
                     </select>
                 </div>
                 if *show_results {
                     <section class="search-results">
                         <div class="section-heading">
-                            <h2>{"Kết quả tìm kiếm"}</h2>
+                            <h2>{tr("Kết quả tìm kiếm")}</h2>
                             if selected.is_some() {
                                 <button class="button secondary" onclick={{let show_results = show_results.clone(); move |_| show_results.set(false)}}>
-                                    {icon("back")}{"Về mục từ"}
+                                    {icon("back")}{tr("Về mục từ")}
                                 </button>
                             }
                         </div>
                         if let Some(results) = search.as_ref() {
                             if results.words.is_empty() {
-                                <p class="muted">{"Không tìm thấy mục từ."}</p>
+                                <p class="muted">{tr("Không tìm thấy mục từ.")}</p>
                             } else {
-                                <WordTable words={results.words.clone()} label="Kết quả tìm kiếm" show_count=true on_open={open_result}/>
+                                <WordTable words={results.words.clone()} label={tr("Kết quả tìm kiếm")} show_count=true on_open={open_result}
+                                    on_save={Some(Callback::from({let dialog=dialog.clone(); move |word| dialog.set(Some(Dialog::SaveToList(word)))}))}/>
                             }
                             if *page > 0 || results.more {
                                 <div class="pagination">
-                                    <button class="icon-button" aria-label="Trang trước" disabled={*page == 0} onclick={{ let page = page.clone(); move |_| page.set(page.saturating_sub(1)) }}>{icon("back")}</button>
-                                    <span>{format!("Trang {}", *page + 1)}</span>
-                                    <button class="icon-button" aria-label="Trang sau" disabled={!results.more} onclick={{ let page = page.clone(); move |_| page.set(*page + 1) }}>{icon("chevron")}</button>
+                                    <button class="icon-button" aria-label={tr("Trang trước")} disabled={*page == 0} onclick={{ let page = page.clone(); move |_| page.set(page.saturating_sub(1)) }}>{icon("back")}</button>
+                                    <span>{trf("Trang {}", &[&(*page + 1).to_string()])}</span>
+                                    <button class="icon-button" aria-label={tr("Trang sau")} disabled={!results.more} onclick={{ let page = page.clone(); move |_| page.set(*page + 1) }}>{icon("chevron")}</button>
                                 </div>
                             }
                         } else {
-                            <p class="muted" aria-live="polite">{"Đang tìm…"}</p>
+                            <p class="muted" aria-live="polite">{tr("Đang tìm…")}</p>
                         }
                     </section>
                 } else {
                     <div class="reader">
-                        if !history.is_empty() {
-                            <button class="back-link" onclick={go_back}>{icon("back")}{"Quay lại"}</button>
+                        if let Some(list) = return_list.as_ref() {
+                            <button class="back-link" onclick={{ let (view, list)=(view.clone(),list.clone());
+                                move |_| view.set(View::List(list.clone()))}}>{icon("back")}{tr("Về danh sách")}</button>
+                        } else if !history.is_empty() {
+                            <button class="back-link" onclick={go_back}>{icon("back")}{tr("Quay lại")}</button>
                         }
                         {detail}
                     </div>
                 }
+            } else if *view == View::ManageWords {
+                <word_management::ManageWords data_revision={revision.0} on_saved={refresh.clone()}/>
+            } else {
+                <word_lists::ListsView key={list_key} list_id={list_id} show_family={*show_families}
+                    data_revision={revision.0} on_select={select_list} on_open={on_study_open.clone()}
+                    on_play={play_sound.reform(|id| (id, None))}
+                    on_family={{let show_families=show_families.clone(); Callback::from(move |value| show_families.set(value))}}/>
+            }
             </main>
+            if *audio_pending {
+                <div class="toast audio-status" role="status">
+                    {tr("Đang chuẩn bị âm thanh. Lần đầu, Kokoro cần tải mô hình và môi trường chạy.")}
+                </div>
+            }
             if let Some((message, error)) = (*notice).clone() {
                 <div class={classes!("toast", error.then_some("error"))} role={if error { "alert" } else { "status" }}>
                     <span>{message}</span>
-                    <button class="icon-button" aria-label="Đóng thông báo" onclick={{ let notice = notice.clone(); move |_| notice.set(None) }}>{icon("close")}</button>
+                    <button class="icon-button" aria-label={tr("Đóng thông báo")} onclick={{ let notice = notice.clone(); move |_| notice.set(None) }}>{icon("close")}</button>
                 </div>
             }
             {
@@ -755,7 +887,20 @@ fn app() -> Html {
                     Some(Dialog::Add) => html!{<EditDialog on_close={close} on_saved={on_saved} />},
                     Some(Dialog::Edit(entry, focus_family)) => html!{<EditDialog detail={Some(entry.clone())} focus_family={*focus_family} on_close={close} on_saved={on_saved} />},
                     Some(Dialog::Study) => html!{<learning::StudyDialog on_close={close} on_open={on_study_open} on_changed={refresh}/>},
+                    Some(Dialog::AudioBatch) => html!{<audio_batch::BatchDialog on_close={close}/>},
                     Some(Dialog::Clear) => html!{<learning::ClearDialog on_close={close} on_cleared={on_cleared} saves={(*note_saves).clone()}/>},
+                    Some(Dialog::SaveToList(word)) => html!{<word_lists::ListsView key={word.id.clone()}
+                        word={Some(word.clone())} on_close={close}/>},
+                    Some(Dialog::Settings) => {
+                        let (on_preferences, dialog, notice) =
+                            (props.on_preferences.clone(), dialog.clone(), notice.clone());
+                        let on_saved = Callback::from(move |prefs| {
+                            on_preferences.emit(prefs);
+                            dialog.set(None);
+                            notice.set(Some((tr("Đã lưu cài đặt.").into(), false)));
+                        });
+                        html!{<settings::Settings current={props.preferences.clone()} on_close={close} on_saved={on_saved}/>}
+                    }
                     Some(Dialog::Import) => html!{<ImportDialog on_close={close} on_imported={on_imported} saves={(*note_saves).clone()}/>},
                     Some(Dialog::Delete(word)) => {
                         let word_id = word.id.clone();
@@ -770,7 +915,7 @@ fn app() -> Html {
                             page.set(0);
                             revision.dispatch(());
                             dialog.set(None);
-                            notice.set(Some(("Đã xóa mục từ.".into(), false)));
+                            notice.set(Some((tr("Đã xóa mục từ.").into(), false)));
                         });
                         html!{<dialogs::DeleteDialog id={word_id} word={word.word.clone()} pos={word.pos.clone()} on_close={close} on_removed={removed}/>}
                     }
@@ -781,6 +926,46 @@ fn app() -> Html {
     }
 }
 
+#[function_component(Root)]
+fn root() -> Html {
+    let current = use_state(|| None::<Preferences>);
+    let set = {
+        let current = current.clone();
+        Callback::from(move |prefs: Preferences| {
+            let language = Language::from_code(&prefs.language);
+            i18n::set(language);
+            if let Some(root) = web_sys::window()
+                .and_then(|window| window.document())
+                .and_then(|doc| doc.document_element())
+            {
+                let _ = root.set_attribute("lang", language.code());
+                let _ = root.set_attribute("data-theme", &prefs.theme);
+                let _ = root.set_attribute("data-font-size", &prefs.font_size);
+            }
+            current.set(Some(prefs));
+        })
+    };
+    {
+        let set = set.clone();
+        use_effect_with((), move |_| {
+            spawn_local(async move {
+                let prefs = api::dictionary::<Preferences>("get_preferences", json!({}))
+                    .await
+                    .unwrap_or_default();
+                set.emit(prefs);
+            });
+        });
+    }
+    if let Some(prefs) = current.as_ref() {
+        let language = Language::from_code(&prefs.language);
+        html! {<ContextProvider<Language> context={language}>
+            <App preferences={prefs.clone()} on_preferences={set}/>
+        </ContextProvider<Language>>}
+    } else {
+        Html::default()
+    }
+}
+
 fn main() {
-    yew::Renderer::<App>::new().render();
+    yew::Renderer::<Root>::new().render();
 }

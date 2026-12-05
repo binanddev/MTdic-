@@ -7,20 +7,19 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    process::{Command, Stdio},
     time::Duration,
 };
 use time::OffsetDateTime;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use uuid::Uuid;
 
-use crate::{study, transfer};
+use crate::{kokoro, lists, study, transfer};
 
 pub type AppResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const WORD_COLUMNS: &str = "id, word, pos, ipa, meaning, family_id, audio_file, keywords, note, lookup_count, suggestions_enabled";
 const PAGE_SIZE: usize = 60;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Example {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -199,7 +198,7 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
     })
 }
 
-fn fold(value: &str) -> String {
+pub(crate) fn fold(value: &str) -> String {
     value
         .to_lowercase()
         .nfd()
@@ -208,7 +207,7 @@ fn fold(value: &str) -> String {
         .collect()
 }
 
-fn prepare(path: &Path) -> AppResult<Connection> {
+pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -216,7 +215,7 @@ fn prepare(path: &Path) -> AppResult<Connection> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "foreign_keys", true)?;
     register_search(&db)?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 3 {
+    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 4 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
@@ -228,7 +227,10 @@ fn prepare(path: &Path) -> AppResult<Connection> {
         }
         if version < 3 {
             tx.execute_batch(include_str!("learning.sql"))?;
-            tx.pragma_update(None, "user_version", 3)?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("lists.sql"))?;
+            tx.pragma_update(None, "user_version", 4)?;
         }
         if version == 0 {
             for entry in transfer::parse_text(include_str!("starter.txt"))? {
@@ -338,7 +340,7 @@ pub fn prune_audio(db: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn link_family(
+pub(crate) fn link_family(
     db: &Connection,
     current: Option<&StoredWord>,
     target_id: &str,
@@ -498,8 +500,11 @@ fn shared_gloss(left: &str, right: &str) -> bool {
         })
 }
 
-fn register_search(db: &Connection) -> AppResult<()> {
+pub(crate) fn register_search(db: &Connection) -> AppResult<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("is_blank", 1, flags, |ctx| {
+        Ok(ctx.get_raw(0).as_str()?.trim().is_empty())
+    })?;
     db.create_scalar_function("match_quality", 2, flags, |ctx| {
         Ok(match_quality(
             ctx.get_raw(0).as_str()?,
@@ -682,7 +687,7 @@ fn remove(db: &mut Connection, args: Select) -> AppResult<Value> {
     Ok(json!({ "id": args.id }))
 }
 
-fn pronounce(db: &Connection, args: Pronounce) -> AppResult<Value> {
+fn pronounce(db: &Connection, data: &Path, args: Pronounce) -> AppResult<Value> {
     let word = get_word(db, &args.id)?;
     let sentence = if let Some(example_id) = args.example_id {
         db.query_row(
@@ -702,31 +707,13 @@ fn pronounce(db: &Connection, args: Pronounce) -> AppResult<Value> {
                 )
                 .optional()?;
             if let Some(mp3) = mp3 {
-                return Ok(json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3) }));
+                return Ok(json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3), "attached": true }));
             }
         }
         word.word
     };
-    let output = Command::new("/usr/bin/espeak-ng")
-        .args(["-v", "en-gb", "-s", "155", "--stdout", "--"])
-        .arg(sentence)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("Không thể chạy eSpeak NG: {error}"))?;
-    let mut wave = output.stdout;
-    if !output.status.success()
-        || wave.len() < 44
-        || &wave[..4] != b"RIFF"
-        || &wave[36..40] != b"data"
-    {
-        return Err("Không tạo được âm thanh bằng eSpeak NG.".into());
-    }
-    // eSpeak uses placeholder lengths when writing WAV to a pipe.
-    let riff_size = (wave.len() as u32 - 8).to_le_bytes();
-    let data_size = (wave.len() as u32 - 44).to_le_bytes();
-    wave[4..8].copy_from_slice(&riff_size);
-    wave[40..44].copy_from_slice(&data_size);
-    Ok(json!({ "mime": "audio/wav", "data": STANDARD.encode(wave) }))
+    let mp3 = kokoro::mp3(data, &sentence)?;
+    Ok(json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3), "attached": false }))
 }
 
 pub fn run(path: &Path, action: &str, args: Value) -> AppResult<Value> {
@@ -735,17 +722,27 @@ pub fn run(path: &Path, action: &str, args: Value) -> AppResult<Value> {
         "search" => search(&db, serde_json::from_value(args)?),
         "detail" => detail(&db, serde_json::from_value(args)?),
         "save" => save(&mut db, serde_json::from_value(args)?),
+        "management_words" => crate::word_management::list(&db, serde_json::from_value(args)?),
+        "save_management_word" => crate::word_management::save(&mut db, serde_json::from_value(args)?),
+        "completion_template" => crate::word_completion::template(&db, serde_json::from_value(args)?),
+        "export_completion" => crate::word_completion::export(serde_json::from_value(args)?),
+        "read_completion" => crate::word_completion::read(serde_json::from_value(args)?),
+        "apply_completion" => crate::word_completion::apply(&mut db, serde_json::from_value(args)?),
         "delete" => remove(&mut db, serde_json::from_value(args)?),
         "preview_import" => transfer::preview(&mut db, serde_json::from_value(args)?),
         "apply_import" => transfer::apply(&mut db, serde_json::from_value(args)?),
         "export" => transfer::export(&mut db, path, serde_json::from_value(args)?),
-        "pronounce" => pronounce(&db, serde_json::from_value(args)?),
+        "pronounce" => pronounce(
+            &db,
+            path.parent().ok_or("Invalid dictionary path")?,
+            serde_json::from_value(args)?,
+        ),
         "record_lookup" => study::record_lookup(&db, serde_json::from_value(args)?),
         "save_note" => study::save_note(&db, serde_json::from_value(args)?),
         "study_preference" => study::prefer(&db, serde_json::from_value(args)?),
         "study_suggest" => study::suggest(&mut db),
         "study_history" => study::history(&db),
         "clear_dictionary" => transfer::clear(&mut db, serde_json::from_value(args)?),
-        _ => Err("Thao tác không được hỗ trợ.".into()),
+        _ => lists::run(&mut db, action, args),
     }
 }

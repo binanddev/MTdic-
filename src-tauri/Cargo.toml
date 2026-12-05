@@ -1,9 +1,9 @@
 [package]
 name = "mtdic"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.96"
-description = "Từ điển Anh–Việt cá nhân dành cho Ubuntu"
+description = "Personal offline English–Vietnamese dictionary for Ubuntu"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

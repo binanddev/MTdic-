@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf, Language};
 use serde_json::json;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
@@ -20,18 +21,29 @@ pub struct StudyProps {
 
 fn round_label(round: &StudyRound) -> String {
     let date = js_sys::Date::new(&JsValue::from_f64(round.suggested_at as f64 * 1_000.0));
-    format!(
-        "{:02}/{:02} lúc {:02}:{:02} · {} từ",
-        date.get_date(),
-        date.get_month() + 1,
-        date.get_hours(),
-        date.get_minutes(),
-        round.words.len()
-    )
+    match crate::i18n::current() {
+        Language::Vi => format!(
+            "{:02}/{:02} lúc {:02}:{:02} · {} từ",
+            date.get_date(),
+            date.get_month() + 1,
+            date.get_hours(),
+            date.get_minutes(),
+            round.words.len()
+        ),
+        Language::En => format!(
+            "{:02}/{:02} at {:02}:{:02} · {} words",
+            date.get_month() + 1,
+            date.get_date(),
+            date.get_hours(),
+            date.get_minutes(),
+            round.words.len()
+        ),
+    }
 }
 
 #[function_component(StudyDialog)]
 pub fn study_dialog(props: &StudyProps) -> Html {
+    let _locale = use_context::<Language>();
     let rounds = use_state(Vec::<StudyRound>::new);
     let current = use_state(String::new);
     let busy = use_state(|| true);
@@ -81,7 +93,7 @@ pub fn study_dialog(props: &StudyProps) -> Html {
                 match api::dictionary::<Option<StudyRound>>("study_suggest", json!({})).await {
                     Ok(Some(round)) => {
                         if round.words.len() < 10 {
-                            status.set(Some(format!("Còn {} từ đủ điều kiện trong lượt này.", round.words.len())));
+                            status.set(Some(trf("Còn {} từ đủ điều kiện trong lượt này.", &[&round.words.len().to_string()])));
                         }
                         current.set(round.id.clone());
                         let mut updated = (*rounds).clone();
@@ -90,7 +102,7 @@ pub fn study_dialog(props: &StudyProps) -> Html {
                         updated.insert(0, round);
                         rounds.set(updated);
                     }
-                    Ok(None) => status.set(Some("Hiện không còn từ đủ điều kiện. Từ đã gợi ý có thể xuất hiện lại sau 14 ngày nếu vẫn bật gợi ý.".into())),
+                    Ok(None) => status.set(Some(tr("Hiện không còn từ đủ điều kiện. Từ đã gợi ý có thể xuất hiện lại sau 14 ngày nếu vẫn bật gợi ý.").into())),
                     Err(message) => error.set(Some(message)),
                 }
                 busy.set(false);
@@ -105,16 +117,16 @@ pub fn study_dialog(props: &StudyProps) -> Html {
     };
     let shown = rounds.iter().find(|round| round.id == *current);
     html! {
-        <Modal title="Gợi ý học từ" on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={tr("Gợi ý học từ")} on_close={props.on_close.clone()} busy={*busy}>
             <div class="modal-body study-panel">
                 <div class="section-heading">
-                    <p class="hint">{"Mỗi lượt tối đa 10 từ. Từ đã xuất hiện được nghỉ 14 ngày."}</p>
-                    <button class="button primary" disabled={*busy} onclick={generate}>{icon("study")}{"Gợi ý 10 từ"}</button>
+                    <p class="hint">{tr("Mỗi lượt tối đa 10 từ. Từ đã xuất hiện được nghỉ 14 ngày.")}</p>
+                    <button class="button primary" disabled={*busy} onclick={generate}>{icon("study")}{tr("Gợi ý 10 từ")}</button>
                 </div>
                 if let Some(message) = status.as_ref() { <p class="study-status" role="status">{message.clone()}</p> }
                 if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
                 if !rounds.is_empty() {
-                    <label class="study-history">{"Lượt gợi ý trong 14 ngày"}
+                    <label class="study-history">{tr("Lượt gợi ý trong 14 ngày")}
                         <select onchange={choose_round} disabled={*busy}>
                             {for rounds.iter().map(|round| html! {
                                 <option key={round.id.clone()} value={round.id.clone()} selected={round.id == *current}>{round_label(round)}</option>
@@ -122,13 +134,13 @@ pub fn study_dialog(props: &StudyProps) -> Html {
                         </select>
                     </label>
                 } else if !*busy {
-                    <p class="muted">{"Chưa có lượt gợi ý nào."}</p>
+                    <p class="muted">{tr("Chưa có lượt gợi ý nào.")}</p>
                 }
                 if let Some(round) = shown {
                     <div class="table-wrap">
-                        <table class="word-table study-table" aria-label="Từ được gợi ý">
-                            <thead><tr><th scope="col">{"Từ"}</th><th scope="col">{"Nghĩa tiếng Việt"}</th>
-                                <th scope="col">{"Lượt tra"}</th><th scope="col" class="table-action">{"Gợi ý sau"}</th></tr></thead>
+                        <table class="word-table study-table" aria-label={tr("Từ được gợi ý")}>
+                            <thead><tr><th scope="col">{tr("Từ")}</th><th scope="col">{tr("Nghĩa tiếng Việt")}</th>
+                                <th scope="col">{tr("Lượt tra")}</th><th scope="col" class="table-action">{tr("Gợi ý sau")}</th></tr></thead>
                             <tbody>{for round.words.iter().map(|word| {
                                 let open = props.on_open.reform({let id = word.id.clone(); move |_| id.clone()});
                                 let enabled = word.suggestions_enabled;
@@ -162,7 +174,7 @@ pub fn study_dialog(props: &StudyProps) -> Html {
                                     <td>{display_field(&word.meaning)}</td>
                                     <td>{word.lookup_count}</td>
                                     <td class="table-action"><button class="button secondary" disabled={*busy} onclick={toggle}>
-                                        {if enabled { "Tắt" } else { "Bật lại" }}
+                                        {if enabled { tr("Tắt") } else { tr("Bật lại") }}
                                     </button></td>
                                 </tr>}
                             })}</tbody>
@@ -183,6 +195,7 @@ pub struct ClearProps {
 
 #[function_component(ClearDialog)]
 pub fn clear_dialog(props: &ClearProps) -> Html {
+    let _locale = use_context::<Language>();
     let confirmation = use_state(String::new);
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
@@ -202,7 +215,7 @@ pub fn clear_dialog(props: &ClearProps) -> Html {
         let saves = props.saves.clone();
         Callback::from(move |event: SubmitEvent| {
             event.prevent_default();
-            if *busy || confirmation.trim() != "XÓA" {
+            if *busy || confirmation.trim() != tr("XÓA") {
                 return;
             }
             busy.set(true);
@@ -227,19 +240,19 @@ pub fn clear_dialog(props: &ClearProps) -> Html {
         })
     };
     html! {
-        <Modal title="Xóa toàn bộ từ điển" on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={tr("Xóa toàn bộ từ điển")} on_close={props.on_close.clone()} busy={*busy}>
             <form onsubmit={submit}>
                 <div class="modal-body form-fields">
-                    <p>{"MTdic sẽ tự lưu bản sao JSON vào thư mục Tải xuống hoặc thư mục sao lưu của ứng dụng. Chỉ khi lưu thành công, app mới xóa tất cả mục từ, ghi chú và lịch sử học."}</p>
-                    <label>{"Nhập XÓA để xác nhận"}
+                    <p>{tr("MTdic sẽ tự lưu bản sao JSON vào thư mục Tải xuống hoặc thư mục sao lưu của ứng dụng. Chỉ khi lưu thành công, app mới xóa tất cả mục từ, ghi chú và lịch sử học.")}</p>
+                    <label>{tr("Nhập XÓA để xác nhận")}
                         <input type="text" maxlength="12" disabled={*busy} value={(*confirmation).clone()} oninput={oninput}/>
                     </label>
                     if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
                 </div>
                 <div class="modal-actions">
-                    <button type="button" class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{"Hủy"}</button>
-                    <button type="submit" class="button danger" disabled={*busy || confirmation.trim() != "XÓA"}>
-                        {if *busy { "Đang sao lưu…" } else { "Sao lưu rồi xóa" }}
+                    <button type="button" class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
+                    <button type="submit" class="button danger" disabled={*busy || confirmation.trim() != tr("XÓA")}>
+                        {if *busy { tr("Đang sao lưu…") } else { tr("Sao lưu rồi xóa") }}
                     </button>
                 </div>
             </form>
