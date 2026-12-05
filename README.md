@@ -14,16 +14,18 @@
 
 MTdic is a personal English–Vietnamese dictionary for Ubuntu 26.04 (64-bit). Look up vocabulary by word, meaning, IPA, example, or note. Organize entries into word lists and word families, write notes, and review frequently searched words. Dictionary data stays on your device. In **Settings**, you can change the interface language, choose one of four text sizes, and select a light, dark, or system theme.
 
-Select a speaker next to a word or example to hear it. The first Kokoro pronunciation requires an internet connection to download the pretrained Kokoro-82M v1.0 weights and its private Python runtime. MTdic generates speech on your computer and saves each MP3 for offline playback. Existing attached MP3s play first. [Kokoro-82M model card](https://huggingface.co/hexgrad/Kokoro-82M)
+Select a speaker next to a word or example to hear it. Install Kokoro in **Settings → Resources** to generate new audio on this computer. The model, private Python runtime, and pinned libraries are available from the MTdic GitHub release. Internet access is required to download them. MTdic saves each generated MP3 for offline playback and plays attached MP3s first. [Kokoro-82M model card](https://huggingface.co/hexgrad/Kokoro-82M)
+
+In **Data → Export ZIP backup**, export your entries, notes, lists, and saved MP3s in one file. Restore everything under **Data → Import data → ZIP**, or extract the archive and import `dictionary.json` and the `audio` folder separately. You can still import older JSON backups. Restored MP3s play offline without installing Kokoro.
 
 ## Installation · Cài đặt
 
-**English.** Download `MTdic_0.2.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
+**English.** Download `MTdic_0.3.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
 
-**Tiếng Việt.** Tải `MTdic_0.2.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
+**Tiếng Việt.** Tải `MTdic_0.3.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
 
 ```bash
-sudo apt install ./MTdic_0.2.0_amd64.deb
+sudo apt install ./MTdic_0.3.0_amd64.deb
 ```
 
 ## Bắt đầu sử dụng
@@ -31,7 +33,7 @@ sudo apt install ./MTdic_0.2.0_amd64.deb
 | Việc bạn muốn làm | Thao tác trong MTdic |
 | --- | --- |
 | Tra từ hoặc tìm theo nghĩa tiếng Việt | Nhập `prove` hoặc `chung minh` vào ô tìm kiếm. Có thể chọn trường tìm kiếm như nghĩa, IPA, câu ví dụ hoặc ghi chú. |
-| Nghe cách phát âm | Bấm nút loa cạnh mục từ hoặc câu ví dụ. MTdic ưu tiên MP3 đính kèm. Với nội dung mới, Kokoro tạo MP3 một lần và lưu để phát lại offline. |
+| Nghe cách phát âm | Bấm nút loa cạnh mục từ hoặc câu ví dụ. MTdic ưu tiên MP3 đính kèm. Để tạo MP3 cho nội dung mới, tải Kokoro trong **Cài đặt → Tài nguyên**. MP3 đã tạo được lưu để phát lại ngoại tuyến. |
 | Tạo âm thanh hàng loạt | Chọn **Dữ liệu → Tạo âm thanh hàng loạt**. Kiểm tra RAM khả dụng rồi chọn **Bắt đầu tạo MP3**. Thanh tiến trình cho biết số mục đã xử lý. |
 | Đổi cỡ chữ và giao diện | Mở **Cài đặt** bằng nút bên cạnh **Dữ liệu**, chọn cỡ chữ và giao diện **Sáng**, **Tối** hoặc **Theo hệ thống**, rồi bấm **Lưu cài đặt**. |
 | Thêm từ hoặc cụm từ | Chọn **Thêm từ** và nhập mặt chữ. Bạn có thể bổ sung loại từ, IPA, nghĩa và ví dụ sau. Các mục cùng mặt chữ nhưng khác loại từ có thẻ riêng. |
@@ -54,7 +56,7 @@ Khi tạo hàng loạt, Kokoro nạp mô hình một lần và xử lý từng m
 
 ## Nhập từ hàng loạt
 
-Mở **Dữ liệu → Nhập từ**, chọn **JSON** hoặc **Văn bản**, rồi dán nội dung hoặc chọn tệp. Bấm **Xem trước** để kiểm tra số mục mới và các mục đã có.
+Mở **Dữ liệu → Nhập dữ liệu**, chọn **JSON** hoặc **Văn bản**, rồi dán nội dung hoặc chọn tệp. Bấm **Xem trước** để kiểm tra số mục mới và các mục đã có.
 
 <details>
 <summary>Mẫu văn bản</summary>
@@ -106,13 +108,16 @@ Khi trùng cặp từ và loại từ, **Bỏ qua** giữ dữ liệu cũ, **Ghi
 
 ## Sao lưu và khôi phục
 
-- **Sao lưu.** Chọn **Dữ liệu → Sao lưu JSON**. Bản sao gồm từ điển, gia đình từ, ghi chú, lượt tra, lịch sử gợi ý còn hiệu lực và các tệp MP3 đã lưu.
-- **Khôi phục.** Chọn **Dữ liệu → Nhập từ → JSON** và mở tệp sao lưu.
+- **Sao lưu.** Chọn **Dữ liệu → Sao lưu ZIP**. Trong ZIP, `dictionary.json` chứa từ, ví dụ, nhóm từ, danh sách, ghi chú, lượt tra và lịch sử gợi ý còn hiệu lực. Thư mục `audio/words` chứa MP3 của từ, `audio/examples` chứa MP3 của câu ví dụ và `audio/index.json` chỉ ra tệp nào thuộc từ hoặc câu nào. Mục chưa có MP3 vẫn được lưu trong JSON.
+- **Khôi phục cả bản sao.** Chọn **Dữ liệu → Nhập dữ liệu → ZIP**, chọn tệp và bấm **Xem trước**.
+- **Nhập từng phần.** Giải nén và chọn `dictionary.json` trong tab **JSON** hoặc chọn thư mục `audio` trong tab **Âm thanh**. Để thay một bản ghi, có thể giữ nguyên tên MP3 trong thư mục hoặc sửa đường dẫn tương ứng trong `audio/index.json`. Tab **Âm thanh** cũng hỗ trợ tệp MP3 riêng hoặc thư mục MP3 đặt tên theo từ và loại từ. Bản sao JSON cũ vẫn nhập được.
 - **Xóa toàn bộ.** Chọn **Dữ liệu → Xóa toàn bộ từ điển** và nhập `XÓA` để xác nhận. MTdic chỉ xóa dữ liệu sau khi ghi thành công bản sao vào thư mục Tải xuống hoặc thư mục `backups` của app. App hiển thị đường dẫn bản sao khi hoàn tất.
 
 Vị trí SQLite mặc định là `~/.local/share/vn.mtdic.desktop/dictionary.sqlite3`. Nếu bạn đặt `XDG_DATA_HOME`, MTdic dùng thư mục tương ứng trong đó.
 
-MTdic đặt môi trường Python ảo và mô hình trong thư mục `kokoro/` bên cạnh tệp SQLite. MP3 do Kokoro tạo nằm trong `pronunciation/` để phát lại trên máy này. Bản sao JSON chứa MP3 đính kèm khi nhập từ. Khi dùng máy khác, Kokoro tạo MP3 theo yêu cầu.
+Trong **Cài đặt → Tài nguyên**, chọn **Tải**, **Cập nhật** hoặc **Gỡ Kokoro**. MTdic tải mô hình, Python riêng và các thư viện cố định từ GitHub Releases của MTdic rồi cài thư viện ngoại tuyến. Khi cập nhật, MTdic tạo thử MP3 bằng bản mới trước khi kích hoạt. Gỡ Kokoro thu hồi dung lượng của Python và mô hình, đồng thời giữ các MP3 đã lưu. [Bản sao tài nguyên Kokoro và giấy phép](https://github.com/binanddev/MTdic-/releases/tag/kokoro-resources-v1)
+
+MTdic đặt môi trường Python ảo và mô hình trong thư mục `kokoro/` bên cạnh tệp SQLite. MP3 do Kokoro tạo nằm trong `pronunciation/`. Bản sao ZIP chứa MP3 đính kèm và các MP3 Kokoro đã tạo cho những từ và câu ví dụ trong từ điển. Nhập ZIP đưa âm thanh vào SQLite để có thể phát lại mà không cần tải mô hình. Những từ và câu ví dụ chưa có MP3 vẫn để trống khi nhập.
 
 ## Phát triển từ mã nguồn
 

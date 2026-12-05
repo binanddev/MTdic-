@@ -7,6 +7,7 @@ mod learning;
 mod note_document;
 mod note_saves;
 mod notes;
+mod resources;
 mod settings;
 mod word_completion;
 mod word_lists;
@@ -81,6 +82,7 @@ enum Dialog {
     Clear,
     SaveToList(Word),
     Settings,
+    Resources,
     AudioBatch,
 }
 
@@ -427,11 +429,13 @@ fn app(props: &AppProps) -> Html {
     let play_sound = {
         let player = player.clone();
         let notice = notice.clone();
+        let dialog = dialog.clone();
         let latest = play_generation.clone();
         let audio_pending = audio_pending.clone();
         Callback::from(move |(word, example): (String, Option<String>)| {
             let player = player.clone();
             let notice = notice.clone();
+            let dialog = dialog.clone();
             let latest = latest.clone();
             let audio_pending = audio_pending.clone();
             let generation = latest.get() + 1;
@@ -453,7 +457,11 @@ fn app(props: &AppProps) -> Html {
                 if latest.get() == generation {
                     audio_pending.set(false);
                     if let Err(error) = result {
-                        notice.set(Some((error, true)));
+                        if error == tr(resources::KOKORO_REQUIRED) {
+                            dialog.set(Some(Dialog::Resources));
+                        } else {
+                            notice.set(Some((error, true)));
+                        }
                     }
                 }
             });
@@ -782,13 +790,13 @@ fn app(props: &AppProps) -> Html {
                             <div class="data-actions" role="group" aria-label={tr("Quản lý dữ liệu")}>
                                 <button onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::Import));
-                                }}}>{icon("upload")}{tr("Nhập từ")}</button>
+                                }}}>{icon("upload")}{tr("Nhập dữ liệu")}</button>
                                 <button onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::AudioBatch));
                                 }}}>{icon("audio")}{tr("Tạo âm thanh hàng loạt")}</button>
                                 <button disabled={*exporting} onclick={{let data_menu = data_menu.clone(); let export = export.clone(); move |event| {
                                     data_menu.set(false); export.emit(event);
-                                }}}>{icon("download")}{tr("Sao lưu JSON")}</button>
+                                }}}>{icon("download")}{tr("Sao lưu ZIP")}</button>
                                 <button class="clear-action" onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::Clear));
                                 }}}>{icon("trash")}{tr("Xóa toàn bộ từ điển")}</button>
@@ -873,7 +881,7 @@ fn app(props: &AppProps) -> Html {
             </main>
             if *audio_pending {
                 <div class="toast audio-status" role="status">
-                    {tr("Đang chuẩn bị âm thanh. Lần đầu, Kokoro cần tải mô hình và môi trường chạy.")}
+                    {tr("Đang chuẩn bị âm thanh…")}
                 </div>
             }
             if let Some((message, error)) = (*notice).clone() {
@@ -892,6 +900,7 @@ fn app(props: &AppProps) -> Html {
                     Some(Dialog::SaveToList(word)) => html!{<word_lists::ListsView key={word.id.clone()}
                         word={Some(word.clone())} on_close={close}/>},
                     Some(Dialog::Settings) => {
+                        let resources_dialog = dialog.clone();
                         let (on_preferences, dialog, notice) =
                             (props.on_preferences.clone(), dialog.clone(), notice.clone());
                         let on_saved = Callback::from(move |prefs| {
@@ -899,8 +908,10 @@ fn app(props: &AppProps) -> Html {
                             dialog.set(None);
                             notice.set(Some((tr("Đã lưu cài đặt.").into(), false)));
                         });
-                        html!{<settings::Settings current={props.preferences.clone()} on_close={close} on_saved={on_saved}/>}
+                        html!{<settings::Settings current={props.preferences.clone()} on_close={close} on_saved={on_saved}
+                            on_resources={Callback::from(move |_| resources_dialog.set(Some(Dialog::Resources)))}/>}
                     }
+                    Some(Dialog::Resources) => html!{<resources::Resources on_close={close}/>},
                     Some(Dialog::Import) => html!{<ImportDialog on_close={close} on_imported={on_imported} saves={(*note_saves).clone()}/>},
                     Some(Dialog::Delete(word)) => {
                         let word_id = word.id.clone();

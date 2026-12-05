@@ -12,6 +12,22 @@ use tauri::{AppHandle, Manager, Theme};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
+fn kokoro_resources(
+    app: AppHandle,
+    job: tauri::State<'_, kokoro::resources::Job>,
+    action: Option<kokoro::resources::Action>,
+) -> Result<kokoro::resources::Status, String> {
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    if let Some(action) = action {
+        job.start(data.clone(), action);
+    }
+    Ok(job.status(&data))
+}
+
+#[tauri::command]
 fn audio_batch(
     app: AppHandle,
     job: tauri::State<'_, audio_batch::Job>,
@@ -84,6 +100,8 @@ async fn choose_path(
         let dialog = app.dialog().file();
         let selected = match kind.as_str() {
             "json" => dialog.add_filter("JSON", &["json"]).blocking_pick_file(),
+            "zip" => dialog.add_filter("ZIP", &["zip"]).blocking_pick_file(),
+            "mp3" => dialog.add_filter("MP3", &["mp3"]).blocking_pick_file(),
             "text" => dialog
                 .add_filter(
                     if language.as_deref() == Some("en") {
@@ -96,8 +114,8 @@ async fn choose_path(
                 .blocking_pick_file(),
             "audio" => dialog.blocking_pick_folder(),
             "export" => dialog
-                .add_filter("JSON", &["json"])
-                .set_file_name("MTdic-backup.json")
+                .add_filter("ZIP", &["zip"])
+                .set_file_name("MTdic-backup.zip")
                 .blocking_save_file(),
             "completion_export" => dialog
                 .add_filter("TXT", &["txt"])
@@ -132,11 +150,13 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(audio_batch::Job::default())
+        .manage(kokoro::resources::Job::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             dictionary,
             choose_path,
-            audio_batch
+            audio_batch,
+            kokoro_resources
         ])
         .run(tauri::generate_context!())
         .expect("MTdic could not start");

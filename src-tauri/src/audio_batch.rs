@@ -168,9 +168,11 @@ struct Item {
 
 fn still_missing(db: &Connection, item: &Item) -> AppResult<bool> {
     let sql = if item.example {
-        "SELECT EXISTS(SELECT 1 FROM examples WHERE id = ? AND sentence = ?)"
+        "SELECT EXISTS(SELECT 1 FROM examples WHERE id = ?1 AND sentence = ?2
+         AND NOT EXISTS (SELECT 1 FROM pronunciation_audio WHERE text = ?2))"
     } else {
-        "SELECT EXISTS(SELECT 1 FROM words WHERE id = ? AND word = ?
+        "SELECT EXISTS(SELECT 1 FROM words WHERE id = ?1 AND word = ?2
+         AND NOT EXISTS (SELECT 1 FROM pronunciation_audio WHERE text = ?2)
          AND NOT EXISTS(SELECT 1 FROM audio_assets WHERE name = words.audio_file))"
     };
     Ok(db.query_row(sql, params![item.id, item.text], |row| row.get(0))?)
@@ -195,7 +197,7 @@ pub fn worker(data: &Path) -> AppResult<()> {
         progress.stage = Stage::Error;
         progress.error = Some(match error.to_string().as_str() {
             SCOPE_ERROR => SCOPE_ERROR.to_owned(),
-            crate::kokoro::SETUP_ERROR => crate::kokoro::SETUP_ERROR.to_owned(),
+            crate::kokoro::NOT_INSTALLED => crate::kokoro::NOT_INSTALLED.to_owned(),
             _ => WORKER_ERROR.to_owned(),
         });
         publish_progress(&mut output, &progress)?;
@@ -216,8 +218,10 @@ fn process_items(data: &Path, progress: &mut Progress, output: &mut impl Write) 
         let mut candidates = db.prepare(
             "SELECT id, word, 0 FROM words
              WHERE NOT EXISTS (SELECT 1 FROM audio_assets WHERE name = words.audio_file)
+             AND NOT EXISTS (SELECT 1 FROM pronunciation_audio WHERE text = words.word)
              UNION ALL
-             SELECT id, sentence, 1 FROM examples",
+             SELECT id, sentence, 1 FROM examples
+             WHERE NOT EXISTS (SELECT 1 FROM pronunciation_audio WHERE text = examples.sentence)",
         )?;
         let mut rows = candidates.query([])?;
         while let Some(row) = rows.next()? {

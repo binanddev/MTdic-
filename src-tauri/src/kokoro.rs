@@ -6,19 +6,23 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
+pub mod resources;
+
 use crate::dictionary::AppResult;
 
-const MODEL_URL: &str =
-    "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987";
+const RESOURCE_URL: &str =
+    "https://github.com/binanddev/MTdic-/releases/download/kokoro-resources-v1";
 const CONFIG_SHA256: &str = "5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f";
 const WEIGHTS_SHA256: &str = "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4";
 const VOICE_SHA256: &str = "0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff";
+const RUNTIME_ARCHIVE: &str = "kokoro-runtime-linux-amd64-v1.tar";
+const RUNTIME_SHA256: &str = include_str!("kokoro-runtime-sha256.txt");
 const UV_ARCHIVE: &str = "uv-x86_64-unknown-linux-gnu";
-const UV_URL: &str =
-    "https://github.com/astral-sh/uv/releases/download/0.9.28/uv-x86_64-unknown-linux-gnu.tar.gz";
-const UV_SHA256: &str = "66ad1822dd9cf96694b95c24f25bc05cff417a65351464da01682a91796d1f2b";
+const PYTHON_ARCHIVE: &str =
+    "cpython-3.12.12+20260127-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz";
 pub const SETUP_ERROR: &str =
     "Không thể thiết lập Kokoro. Kiểm tra kết nối mạng và dung lượng trống rồi thử lại.";
+pub const NOT_INSTALLED: &str = "Kokoro chưa được cài. Mở Cài đặt → Tài nguyên để tải.";
 const GENERATE_ERROR: &str = "Không tạo được MP3 bằng Kokoro.";
 
 fn run(command: &mut Command) -> AppResult<()> {
@@ -34,10 +38,7 @@ fn run(command: &mut Command) -> AppResult<()> {
     .into())
 }
 
-fn download(url: &str, destination: &Path, sha256: &str) -> AppResult<()> {
-    if destination.is_file() {
-        return Ok(());
-    }
+fn download(name: &str, destination: &Path, sha256: &str) -> AppResult<()> {
     let directory = destination.parent().ok_or("Invalid download path")?;
     let temporary = tempfile::NamedTempFile::new_in(directory)?;
     run(Command::new("/usr/bin/wget")
@@ -50,85 +51,114 @@ fn download(url: &str, destination: &Path, sha256: &str) -> AppResult<()> {
             "-O",
         ])
         .arg(temporary.path())
-        .arg(url))?;
-    let mut hasher = Sha256::new();
-    io::copy(&mut temporary.reopen()?, &mut hasher)?;
-    if format!("{:x}", hasher.finalize()) != sha256 {
+        .arg(format!("{RESOURCE_URL}/{name}")))?;
+    if !matches_sha256(temporary.path(), sha256)? {
         return Err("SHA-256 does not match the expected download".into());
     }
     temporary.persist(destination)?;
     Ok(())
 }
 
-fn prepare_runtime(runtime: &Path) -> AppResult<PathBuf> {
-    let env = runtime.join("venv");
-    let python = env.join("bin/python");
-    let ready = runtime.join("venv-ready");
-    if ready.is_file() && python.is_file() {
-        return Ok(python);
-    }
+fn matches_sha256(path: &Path, digest: &str) -> AppResult<bool> {
+    let mut hasher = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()) == digest)
+}
 
-    if std::env::consts::ARCH != "x86_64" {
+fn prepare_runtime(runtime: &Path) -> AppResult<PathBuf> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("Kokoro runtime requires Linux x86-64".into());
     }
-    let uv = runtime.join("uv");
-    if !uv.is_file() {
-        let staging = tempfile::tempdir_in(runtime)?;
-        let archive = staging.path().join("uv.tar.gz");
-        download(UV_URL, &archive, UV_SHA256)?;
-        let member = format!("{UV_ARCHIVE}/uv");
-        run(Command::new("/usr/bin/tar")
-            .arg("-xzf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(staging.path())
-            .arg(&member))?;
-        fs::rename(staging.path().join(member), &uv)?;
-    }
+    let staging = tempfile::tempdir_in(runtime)?;
+    let archive = staging.path().join(RUNTIME_ARCHIVE);
+    download(RUNTIME_ARCHIVE, &archive, RUNTIME_SHA256.trim())?;
+    run(Command::new("/usr/bin/tar")
+        .args(["--extract", "--no-same-owner", "--file"])
+        .arg(&archive)
+        .arg("--directory")
+        .arg(staging.path()))?;
+    fs::remove_file(archive)?;
 
+    run(Command::new("/usr/bin/tar")
+        .args(["--extract", "--no-same-owner", "--file"])
+        .arg(staging.path().join(PYTHON_ARCHIVE))
+        .arg("--directory")
+        .arg(runtime))?;
+    run(Command::new("/usr/bin/tar")
+        .args(["--extract", "--no-same-owner", "--file"])
+        .arg(staging.path().join(format!("{UV_ARCHIVE}.tar.gz")))
+        .arg("--directory")
+        .arg(staging.path())
+        .arg(format!("{UV_ARCHIVE}/uv")))?;
+    let uv = staging.path().join(UV_ARCHIVE).join("uv");
     let uv_command = || {
         let mut command = Command::new(&uv);
+        for (name, _) in std::env::vars_os() {
+            if name.to_str().is_some_and(|name| {
+                name.starts_with("UV_") || name.starts_with("PYTHON") || name == "VIRTUAL_ENV"
+            }) {
+                command.env_remove(name);
+            }
+        }
         command
-            .args(["--no-config", "--quiet"])
-            .env("UV_CACHE_DIR", runtime.join("uv-cache"))
-            .env("UV_PYTHON_INSTALL_DIR", runtime.join("python"))
+            .args([
+                "--no-config",
+                "--offline",
+                "--no-python-downloads",
+                "--quiet",
+            ])
+            .env("UV_CACHE_DIR", staging.path().join("cache"))
+            .env("UV_PYTHON_INSTALL_DIR", staging.path().join("managed"))
             .env("UV_NO_MODIFY_PATH", "1");
         command
     };
+
+    let env = runtime.join("venv");
+    let python = env.join("bin/python");
     run(uv_command()
-        .args([
-            "venv",
-            "--allow-existing",
-            "--managed-python",
-            "--python",
-            "3.12.12",
-        ])
+        .args(["venv", "--no-project", "--python"])
+        .arg(runtime.join("python/bin/python3.12"))
         .arg(&env))?;
-    let mut requirements = tempfile::NamedTempFile::new_in(runtime)?;
+    let mut requirements = tempfile::NamedTempFile::new_in(staging.path())?;
     requirements.write_all(include_bytes!("kokoro-requirements.txt"))?;
     run(uv_command()
-        .args(["pip", "install", "--only-binary", ":all:", "--python"])
+        .args([
+            "pip",
+            "install",
+            "--no-index",
+            "--only-binary",
+            ":all:",
+            "--no-deps",
+            "--find-links",
+        ])
+        .arg(staging.path().join("wheels"))
+        .arg("--python")
         .arg(&python)
         .arg("-r")
         .arg(requirements.path()))?;
-    File::create(ready)?;
+    run(uv_command().args(["pip", "check", "--python"]).arg(&python))?;
+    File::create(runtime.join("venv-ready"))?;
     Ok(python)
 }
 
-fn prepare(data: &Path) -> AppResult<(PathBuf, PathBuf)> {
-    let runtime = data.join("kokoro/runtime-v1");
-    let model = data.join("kokoro/model-v1");
-    fs::create_dir_all(&runtime)?;
+fn prepare_model(model: &Path, previous: Option<&Path>) -> AppResult<()> {
     fs::create_dir_all(&model)?;
-    let python = prepare_runtime(&runtime)?;
-    for (source, local, digest) in [
-        ("config.json", "config.json", CONFIG_SHA256),
-        ("kokoro-v1_0.pth", "kokoro-v1_0.pth", WEIGHTS_SHA256),
-        ("voices/af_heart.pt", "af_heart.pt", VOICE_SHA256),
+    for (local, digest) in [
+        ("config.json", CONFIG_SHA256),
+        ("kokoro-v1_0.pth", WEIGHTS_SHA256),
+        ("af_heart.pt", VOICE_SHA256),
     ] {
-        download(&format!("{MODEL_URL}/{source}"), &model.join(local), digest)?;
+        let destination = model.join(local);
+        if let Some(existing) = previous.map(|directory| directory.join(local)) {
+            if existing.is_file() && matches_sha256(&existing, digest)? {
+                fs::hard_link(&existing, &destination)
+                    .or_else(|_| fs::copy(existing, &destination).map(drop))?;
+                continue;
+            }
+        }
+        download(local, &destination, digest)?;
     }
-    Ok((python, model))
+    Ok(())
 }
 
 fn open_mp3(path: &Path) -> AppResult<Option<File>> {
@@ -179,6 +209,10 @@ impl Cache {
         Ok(open_mp3(&self.path(text))?.is_some())
     }
 
+    pub fn open(&self, text: &str) -> AppResult<Option<File>> {
+        open_mp3(&self.path(text))
+    }
+
     pub fn lock(&self) -> AppResult<File> {
         fs::create_dir_all(&self.directory)?;
         let lock = OpenOptions::new()
@@ -202,17 +236,19 @@ impl Cache {
 }
 
 fn speech_command(data: &Path) -> AppResult<Command> {
-    let (python, model) = prepare(data).map_err(|error| {
-        eprintln!("Kokoro setup failed: {error}");
-        SETUP_ERROR
-    })?;
+    let installed = resources::installed(data).ok_or(NOT_INSTALLED)?;
+    Ok(command(data, &installed.python, &installed.model))
+}
+
+fn command(data: &Path, python: &Path, model: &Path) -> Command {
     let mut command = Command::new(python);
     command
         .args(["-I", "-c", include_str!("kokoro.py")])
         .arg(model)
         .env("HF_HOME", data.join("kokoro/huggingface"))
-        .env("HF_HUB_OFFLINE", "1");
-    Ok(command)
+        .env("HF_HUB_OFFLINE", "1")
+        .env("TRANSFORMERS_OFFLINE", "1");
+    command
 }
 
 pub fn mp3(data: &Path, text: &str) -> AppResult<Vec<u8>> {

@@ -129,7 +129,7 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
     html! {
         <Modal title={tr("Tạo âm thanh hàng loạt")} on_close={props.on_close.clone()} busy={*starting}>
             <div class="modal-body batch-audio">
-                <p>{tr("Kokoro tạo MP3 cho mục từ và câu ví dụ còn thiếu âm thanh. Lần đầu có thể cần tải mô hình và môi trường chạy.")}</p>
+                <p>{tr("Kokoro tạo MP3 cho mục từ và câu ví dụ còn thiếu âm thanh. Cài Kokoro trong phần Tài nguyên trước khi bắt đầu.")}</p>
                 <div class="study-status">
                     <p>{tr("Nên có 4 GiB RAM khả dụng. MTdic xử lý tuần tự, ưu tiên giữ tác vụ dưới 3 GiB và đặt giới hạn 4 GiB.")}</p>
                     if let Some(bytes) = available {

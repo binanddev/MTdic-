@@ -4,11 +4,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::Path,
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 use time::OffsetDateTime;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use uuid::Uuid;
@@ -215,7 +211,7 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "foreign_keys", true)?;
     register_search(&db)?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 4 {
+    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 5 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
@@ -230,7 +226,12 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
         }
         if version < 4 {
             tx.execute_batch(include_str!("lists.sql"))?;
-            tx.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            tx.execute_batch(
+                "CREATE TABLE pronunciation_audio (text TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL);",
+            )?;
+            tx.pragma_update(None, "user_version", 5)?;
         }
         if version == 0 {
             for entry in transfer::parse_text(include_str!("starter.txt"))? {
@@ -707,12 +708,24 @@ fn pronounce(db: &Connection, data: &Path, args: Pronounce) -> AppResult<Value> 
                 )
                 .optional()?;
             if let Some(mp3) = mp3 {
-                return Ok(json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3), "attached": true }));
+                return Ok(
+                    json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3), "attached": true }),
+                );
             }
         }
         word.word
     };
-    let mp3 = kokoro::mp3(data, &sentence)?;
+    let mp3 = match db
+        .query_row(
+            "SELECT data FROM pronunciation_audio WHERE text = ?",
+            [sentence.trim()],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()?
+    {
+        Some(mp3) => mp3,
+        None => kokoro::mp3(data, &sentence)?,
+    };
     Ok(json!({ "mime": "audio/mpeg", "data": STANDARD.encode(mp3), "attached": false }))
 }
 
@@ -723,8 +736,12 @@ pub fn run(path: &Path, action: &str, args: Value) -> AppResult<Value> {
         "detail" => detail(&db, serde_json::from_value(args)?),
         "save" => save(&mut db, serde_json::from_value(args)?),
         "management_words" => crate::word_management::list(&db, serde_json::from_value(args)?),
-        "save_management_word" => crate::word_management::save(&mut db, serde_json::from_value(args)?),
-        "completion_template" => crate::word_completion::template(&db, serde_json::from_value(args)?),
+        "save_management_word" => {
+            crate::word_management::save(&mut db, serde_json::from_value(args)?)
+        }
+        "completion_template" => {
+            crate::word_completion::template(&db, serde_json::from_value(args)?)
+        }
         "export_completion" => crate::word_completion::export(serde_json::from_value(args)?),
         "read_completion" => crate::word_completion::read(serde_json::from_value(args)?),
         "apply_completion" => crate::word_completion::apply(&mut db, serde_json::from_value(args)?),
@@ -742,7 +759,7 @@ pub fn run(path: &Path, action: &str, args: Value) -> AppResult<Value> {
         "study_preference" => study::prefer(&db, serde_json::from_value(args)?),
         "study_suggest" => study::suggest(&mut db),
         "study_history" => study::history(&db),
-        "clear_dictionary" => transfer::clear(&mut db, serde_json::from_value(args)?),
+        "clear_dictionary" => transfer::clear(&mut db, path, serde_json::from_value(args)?),
         _ => lists::run(&mut db, action, args),
     }
 }

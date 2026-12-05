@@ -42,6 +42,12 @@ pub async fn audio_batch(start: bool) -> Result<crate::audio_batch::Status, Stri
         .map_err(crate::i18n::error)
 }
 
+pub async fn kokoro_resources(action: Option<&str>) -> Result<crate::resources::Status, String> {
+    invoke("kokoro_resources", json!({ "action": action }))
+        .await
+        .map_err(crate::i18n::error)
+}
+
 pub async fn choose(kind: &str) -> Result<Option<String>, String> {
     invoke(
         "choose_path",
@@ -135,6 +141,8 @@ pub struct Preview {
     pub added: usize,
     pub existing: usize,
     pub conflicts: Vec<Conflict>,
+    #[serde(default)]
+    pub audio: usize,
 }
 
 #[derive(Deserialize)]

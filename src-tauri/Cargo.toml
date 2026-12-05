@@ -1,6 +1,6 @@
 [package]
 name = "mtdic"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.96"
 description = "Personal offline English–Vietnamese dictionary for Ubuntu"
@@ -20,6 +20,7 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting"] }
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]
 strip = true

@@ -243,7 +243,7 @@ pub fn clear_dialog(props: &ClearProps) -> Html {
         <Modal title={tr("Xóa toàn bộ từ điển")} on_close={props.on_close.clone()} busy={*busy}>
             <form onsubmit={submit}>
                 <div class="modal-body form-fields">
-                    <p>{tr("MTdic sẽ tự lưu bản sao JSON vào thư mục Tải xuống hoặc thư mục sao lưu của ứng dụng. Chỉ khi lưu thành công, app mới xóa tất cả mục từ, ghi chú và lịch sử học.")}</p>
+                    <p>{tr("MTdic sẽ tự lưu bản sao ZIP vào thư mục Tải xuống hoặc thư mục sao lưu của ứng dụng. Chỉ khi lưu thành công, app mới xóa tất cả mục từ, ghi chú và lịch sử học.")}</p>
                     <label>{tr("Nhập XÓA để xác nhận")}
                         <input type="text" maxlength="12" disabled={*busy} value={(*confirmation).clone()} oninput={oninput}/>
                     </label>

@@ -28,6 +28,7 @@ pub struct SettingsProps {
     pub current: Preferences,
     pub on_close: Callback<()>,
     pub on_saved: Callback<Preferences>,
+    pub on_resources: Callback<()>,
 }
 
 #[function_component(Settings)]
@@ -95,10 +96,15 @@ pub fn settings(props: &SettingsProps) -> Html {
                             <option value="extra_large" selected={*font_size=="extra_large"}>{tr("Rất lớn")}</option>
                         </select>
                     </label>
+                    <section class="dialog-section" aria-labelledby="settings-resources">
+                        <h3 id="settings-resources">{tr("Tài nguyên")}</h3>
+                        <button type="button" class="button secondary" disabled={*busy}
+                            onclick={props.on_resources.reform(|_| ())}>{tr("Quản lý Kokoro")}</button>
+                    </section>
                     <section class="dialog-section" aria-labelledby="about-mtdic">
                         <h3 id="about-mtdic">{tr("Giới thiệu MTdic")}{" · "}{env!("CARGO_PKG_VERSION")}</h3>
                         <p>{tr("MTdic là từ điển Anh–Việt cá nhân cho Ubuntu. Bạn có thể tra từ, tạo danh sách từ vựng, ghi chú và ôn tập. Từ điển và ghi chú được lưu trên máy để dùng ngoại tuyến.")}</p>
-                        <p>{tr("Bấm nút loa để nghe từ hoặc câu ví dụ. Lần đầu dùng Kokoro cần Internet để tải mô hình và môi trường chạy. MTdic lưu MP3 đã tạo để phát lại ngoại tuyến.")}</p>
+                        <p>{tr("Tải Kokoro trong phần Tài nguyên để tạo âm thanh. MTdic lưu MP3 đã tạo để phát lại ngoại tuyến.")}</p>
                         <p>{tr("MTdic do bindev phát triển.")}</p>
                     </section>
                     if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }

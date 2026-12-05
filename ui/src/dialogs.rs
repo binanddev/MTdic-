@@ -535,8 +535,28 @@ pub fn import_dialog(props: &ImportProps) -> Html {
             error.set(None);
         })
     };
-    let file = choose_file(*format, &path, &preview, &error, &busy);
-    let folder = choose_file("audio", &audio, &preview, &error, &busy);
+    let audio_only = *format == "audio";
+    let archive = *format == "zip";
+    let text_input = !audio_only && !archive;
+    let file = choose_file(
+        if audio_only { "mp3" } else { *format },
+        &path,
+        audio_only.then_some(&audio),
+        &preview,
+        &error,
+        &busy,
+    );
+    let folder = choose_file(
+        "audio",
+        &audio,
+        audio_only.then_some(&path),
+        &preview,
+        &error,
+        &busy,
+    );
+    let has_input = path.is_some()
+        || (audio_only && audio.is_some())
+        || (text_input && !content.trim().is_empty());
     let run = {
         let (mode, preview, busy, error) =
             (mode.clone(), preview.clone(), busy.clone(), error.clone());
@@ -573,7 +593,11 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                                 .filter(|(count, _)| *count > 0)
                                 .map(|(count, label)| format!("{count} {label}"))
                                 .collect();
-                            done.emit(trf("Đã nhập · {}.", &[&summary.join(", ")]));
+                            done.emit(if summary.is_empty() {
+                                tr("Đã nhập dữ liệu.").to_owned()
+                            } else {
+                                trf("Đã nhập · {}.", &[&summary.join(", ")])
+                            });
                         }
                         Err(message) => error.set(Some(message)),
                     }
@@ -593,40 +617,57 @@ pub fn import_dialog(props: &ImportProps) -> Html {
             <div class="modal-body">
                 <fieldset class="form-fields" disabled={*busy}>
                     <div class="format-tabs" aria-label={tr("Định dạng nhập")}>
-                        { for [("text", tr("Văn bản")), ("json", "JSON")].into_iter().map(|(key, label)| {
-                            let (format, content, path, preview, error) = (format.clone(), content.clone(), path.clone(), preview.clone(), error.clone());
+                        { for [("text", tr("Văn bản")), ("zip", "ZIP"), ("json", "JSON"), ("audio", tr("Âm thanh"))].into_iter().map(|(key, label)| {
+                            let (format, content, path, audio, preview, error) = (format.clone(), content.clone(), path.clone(), audio.clone(), preview.clone(), error.clone());
                             let selected = *format == key;
                             let switch = move |_| {
                                 if !selected {
-                                    format.set(key); content.set(String::new()); path.set(None); preview.set(None); error.set(None);
+                                    format.set(key); content.set(String::new()); path.set(None); audio.set(None); preview.set(None); error.set(None);
                                 }
                             };
                             html! {<button type="button" aria-pressed={selected.to_string()} class={classes!(selected.then_some("selected"))} onclick={switch}>{label}</button>}
                         })}
                     </div>
-                    <ImportGuide key={*format} format={*format} />
-                    <label>{tr("Dữ liệu nhập")}
-                        <textarea class="import-text" rows="6" value={(*content).clone()} oninput={edit_content} />
-                    </label>
-                    <p class="hint">{if *format == "text" {
-                        tr("Mỗi mục một dòng theo thứ tự từ | loại từ | IPA | nghĩa | nhóm | từ khóa. Chỉ mặt chữ là bắt buộc, dòng ví dụ bắt đầu bằng >.")
-                    } else { tr("Dán JSON theo định dạng MTdic hoặc chọn một tệp JSON.") }}</p>
+                    if text_input {
+                        <ImportGuide key={*format} format={*format} />
+                        <label>{tr("Dữ liệu nhập")}
+                            <textarea class="import-text" rows="6" value={(*content).clone()} oninput={edit_content} />
+                        </label>
+                    }
+                    <p class="hint">{match *format {
+                        "text" => tr("Mỗi mục một dòng theo thứ tự từ | loại từ | IPA | nghĩa | nhóm | từ khóa. Chỉ mặt chữ là bắt buộc, dòng ví dụ bắt đầu bằng >."),
+                        "zip" => tr("Chọn bản sao lưu ZIP của MTdic để nhập từ điển và âm thanh đã lưu."),
+                        "audio" => tr("Chọn thư mục audio đã giải nén, hoặc dùng MP3 đặt tên theo từ-loại_từ.mp3 hay từ.mp3 để cập nhật mục từ có sẵn."),
+                        _ => tr("Dán JSON theo định dạng MTdic hoặc chọn một tệp JSON."),
+                    }}</p>
                     <div class="import-pickers">
-                        <button type="button" class="button secondary" onclick={file}>{icon("upload")}{tr("Chọn tệp")}</button>
+                        <button type="button" class="button secondary" onclick={file}>
+                            {icon("upload")}{if audio_only { tr("Chọn tệp MP3") } else if archive { tr("Chọn tệp ZIP") } else { tr("Chọn tệp") }}
+                        </button>
                         if let Some(path) = path.as_ref() { <span class="picked" title={path.clone()}>{basename(path)}</span> }
-                        <button type="button" class="button secondary" onclick={folder}>{icon("folder")}{tr("Thư mục MP3")}</button>
-                        if let Some(directory) = audio.as_ref() {
-                            <span class="picked" title={directory.clone()}>{basename(directory)}</span>
-                            <button type="button" class="icon-button" aria-label={tr("Bỏ thư mục MP3")} onclick={{
-                                let audio = audio.clone(); let preview = preview.clone();
-                                move |_| { audio.set(None); preview.set(None); }
-                            }}>{icon("close")}</button>
+                        if !archive {
+                            <button type="button" class="button secondary" onclick={folder}>{icon("folder")}{tr("Thư mục MP3")}</button>
+                            if let Some(directory) = audio.as_ref() {
+                                <span class="picked" title={directory.clone()}>{basename(directory)}</span>
+                                <button type="button" class="icon-button" aria-label={tr("Bỏ thư mục MP3")} onclick={{
+                                    let audio = audio.clone(); let preview = preview.clone();
+                                    move |_| { audio.set(None); preview.set(None); }
+                                }}>{icon("close")}</button>
+                            }
                         }
                     </div>
                     if let Some(report) = preview.as_ref() {
                         <section class="import-preview">
                             <h3>{tr("Xem trước")}</h3>
-                            <p>{trf("{} mục từ · {} mới · {} đã tồn tại", &[&report.total.to_string(), &report.added.to_string(), &report.existing.to_string()])}</p>
+                            if audio_only {
+                                <p>{if report.audio == 0 {
+                                    tr("Không tìm thấy âm thanh khớp với mục từ hoặc câu ví dụ hiện có.").to_owned()
+                                } else {
+                                    trf("{} mục từ hoặc câu ví dụ sẽ được cập nhật âm thanh.", &[&report.audio.to_string()])
+                                }}</p>
+                            } else {
+                                <p>{trf("{} mục từ · {} mới · {} đã tồn tại", &[&report.total.to_string(), &report.added.to_string(), &report.existing.to_string()])}</p>
+                            }
                             if report.existing > 0 {
                                 <p class="hint">{report.conflicts.iter().map(|item| format!("{} ({})", item.word, item.pos)).collect::<Vec<_>>().join(", ")}
                                     {if report.existing > report.conflicts.len() { "…" } else { "" }}</p>
@@ -634,7 +675,9 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                                     <legend>{tr("Với từ đã tồn tại")}</legend>
                                     {for [
                                         ("skip", tr("Bỏ qua"), tr("Giữ nguyên mục từ.")),
-                                        ("overwrite", tr("Ghi đè"), tr("Thay IPA, nghĩa, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại.")),
+                                        ("overwrite", tr("Ghi đè"), if archive {
+                                            tr("Cập nhật nội dung, nhóm từ và MP3 đính kèm theo bản sao lưu.")
+                                        } else { tr("Thay IPA, nghĩa, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại.") }),
                                         ("merge", tr("Gộp"), tr("Thêm ví dụ mới và gán nhóm cho từ chưa có nhóm.")),
                                     ].into_iter().map(|(key, title, explanation)| {
                                         let change = { let mode = mode.clone(); move |_| mode.set(key) };
@@ -650,9 +693,10 @@ pub fn import_dialog(props: &ImportProps) -> Html {
             </div>
             <div class="modal-actions">
                 <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
-                <button class="button primary" disabled={*busy || (path.is_none() && content.trim().is_empty())
-                    || preview.as_ref().is_some_and(|report| report.total == 0)} onclick={run}>
-                    {if *busy { tr("Đang xử lý…") } else if preview.is_some() { tr("Nhập mục từ") } else { tr("Xem trước") }}
+                <button class="button primary" disabled={*busy || !has_input
+                    || (audio_only && preview.as_ref().is_some_and(|report| report.audio == 0))} onclick={run}>
+                    {if *busy { tr("Đang xử lý…") } else if preview.is_none() { tr("Xem trước") }
+                    else if audio_only { tr("Nhập âm thanh") } else { tr("Nhập dữ liệu") }}
                 </button>
             </div>
         </Modal>
@@ -669,19 +713,25 @@ fn basename(path: &str) -> String {
 fn choose_file(
     kind: &'static str,
     path: &UseStateHandle<Option<String>>,
+    clear: Option<&UseStateHandle<Option<String>>>,
     preview: &UseStateHandle<Option<Preview>>,
     error: &UseStateHandle<Option<String>>,
     busy: &UseStateHandle<bool>,
 ) -> Callback<MouseEvent> {
     let (path, preview, error, busy) = (path.clone(), preview.clone(), error.clone(), busy.clone());
+    let clear = clear.cloned();
     Callback::from(move |_| {
         let (path, preview, error, busy) =
             (path.clone(), preview.clone(), error.clone(), busy.clone());
+        let clear = clear.clone();
         busy.set(true);
         spawn_local(async move {
             match api::choose(kind).await {
                 Ok(Some(result)) => {
                     path.set(Some(result));
+                    if let Some(clear) = clear {
+                        clear.set(None);
+                    }
                     preview.set(None);
                     error.set(None);
                 }
