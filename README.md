@@ -31,6 +31,8 @@ Nếu macOS yêu cầu xác nhận, thử mở MTdic rồi vào **System Setting
 
 [Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0)
 
+[Hướng dẫn cài đặt và sử dụng trên Windows và macOS · Windows and macOS installation and user guide](docs/windows-macos.md)
+
 **English.** Download `MTdic_0.3.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
 
 **Tiếng Việt.** Tải `MTdic_0.3.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.

@@ -8,4 +8,6 @@ Trên macOS, mở tệp DMG và kéo MTdic vào Applications. Nếu macOS yêu c
 
 Các bản Windows và macOS phát được MP3 đã lưu hoặc nhập từ bản sao ZIP. Tính năng tạo MP3 bằng Kokoro hiện có trên Ubuntu x86-64.
 
+[Hướng dẫn cài đặt và sử dụng · Installation and user guide](https://github.com/binanddev/MTdic-/blob/master/docs/windows-macos.md)
+
 [Tải bản Ubuntu 26.04 x86-64](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0)
