@@ -147,4 +147,4 @@ Chạy `cargo tauri build --bundles deb` để tạo gói cài tại `src-tauri/
 
 1. Mở [Actions → Build MTdic desktop](https://github.com/binanddev/MTdic-/actions/workflows/desktop.yml), chọn **Run workflow** trên nhánh `master`.
 2. Khi cả ba job thành công, mở lượt chạy và tải ZIP tương ứng trong **Artifacts**. Giải nén để lấy bộ cài `.exe` hoặc `.dmg`.
-3. Để tạo GitHub Release, đẩy tag trùng với phiên bản app, ví dụ `v0.4.0`. Workflow đính kèm ba bộ cài vào release nháp. Mở **Releases**, kiểm tra các tệp rồi chọn **Publish release** nếu muốn công khai.
+3. Nếu phiên bản đã có GitHub Release, dùng lượt chạy thủ công trên `master` để lấy bộ cài cùng phiên bản. Với phiên bản mới, đẩy tag trùng với phiên bản app để workflow tạo release nháp. Mở **Releases**, kiểm tra các tệp rồi chọn **Publish release** nếu muốn công khai bản mới.
