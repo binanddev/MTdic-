@@ -24,7 +24,6 @@ In **Data → Export ZIP backup**, export your entries, notes, lists, and saved 
 | --- | --- |
 | Windows x64 | `MTdic_*_x64-setup.exe`. Bộ cài không ký, nên SmartScreen có thể hiện cảnh báo. Nếu máy thiếu WebView2, bộ cài cần Internet để tải runtime. |
 | Mac dùng chip Apple | `MTdic_*_aarch64.dmg`. Mở DMG và kéo MTdic vào Applications. |
-| Mac dùng chip Intel | `MTdic_*_x64.dmg`. Mở DMG và kéo MTdic vào Applications. |
 | Ubuntu 26.04 x86-64 | `MTdic_0.3.0_amd64.deb` trong release v0.3.0. |
 
 Nếu macOS yêu cầu xác nhận, thử mở MTdic rồi vào **System Settings → Privacy & Security → Open Anyway**. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
@@ -148,5 +147,5 @@ Chạy `cargo tauri build --bundles deb` để tạo gói cài tại `src-tauri/
 ### Build Windows và macOS trên GitHub
 
 1. Mở [Actions → Build MTdic desktop](https://github.com/binanddev/MTdic-/actions/workflows/desktop.yml), chọn **Run workflow** trên nhánh `master`.
-2. Khi cả ba job thành công, mở lượt chạy và tải ZIP tương ứng trong **Artifacts**. Giải nén để lấy bộ cài `.exe` hoặc `.dmg`.
+2. Khi hai job build thành công, mở lượt chạy và tải ZIP tương ứng trong **Artifacts**. Giải nén để lấy bộ cài `.exe` hoặc `.dmg`.
 3. Nếu phiên bản đã có GitHub Release, dùng lượt chạy thủ công trên `master` để lấy bộ cài cùng phiên bản. Với phiên bản mới, đẩy tag trùng với phiên bản app để workflow tạo release nháp. Mở **Releases**, kiểm tra các tệp rồi chọn **Publish release** nếu muốn công khai bản mới.

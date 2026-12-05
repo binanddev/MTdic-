@@ -16,7 +16,7 @@ Bộ cài tải từ GitHub có thể hiện cảnh báo SmartScreen vì chưa k
 
 ### Cài trên macOS
 
-1. Mở ** → About This Mac**. Nếu mục **Chip** ghi Apple, tải `MTdic_0.3.0_aarch64.dmg`. Nếu mục **Processor** ghi Intel, tải `MTdic_0.3.0_x64.dmg`. [Cách nhận biết chip của máy Mac](https://support.apple.com/en-us/116943)
+1. Trên Mac dùng chip Apple, tải `MTdic_0.3.0_aarch64.dmg`. Xem mục **Chip** trong ** → About This Mac** để kiểm tra máy. [Cách nhận biết chip của máy Mac](https://support.apple.com/en-us/116943)
 2. Mở tệp `.dmg`, kéo **MTdic** vào thư mục **Applications**, rồi mở MTdic từ thư mục đó.
 3. Nếu macOS yêu cầu xác nhận nhà phát triển, hãy thử mở MTdic một lần. Với bộ cài lấy từ GitHub Releases chính thức ở trên, vào **System Settings → Privacy & Security → Open Anyway** rồi xác nhận. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
 
@@ -45,7 +45,7 @@ Windows SmartScreen may warn about the unsigned installer. Some Windows security
 
 ### Install on macOS
 
-1. Open ** → About This Mac**. If **Chip** lists an Apple chip, download `MTdic_0.3.0_aarch64.dmg`. If **Processor** lists Intel, download `MTdic_0.3.0_x64.dmg`. [Identify your Mac's chip](https://support.apple.com/en-us/116943)
+1. On a Mac with Apple silicon, download `MTdic_0.3.0_aarch64.dmg`. To check your Mac, look for **Chip** in ** → About This Mac**. [Identify your Mac's chip](https://support.apple.com/en-us/116943)
 2. Open the `.dmg`, drag **MTdic** to **Applications**, and launch MTdic from that folder.
 3. If macOS asks you to verify the developer, try opening MTdic once. For an installer from the official GitHub release above, open **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple's instructions](https://support.apple.com/en-us/102445)
 
