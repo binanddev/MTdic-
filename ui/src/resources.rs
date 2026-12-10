@@ -5,7 +5,11 @@ use serde::Deserialize;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
-use crate::{api, dialogs::Modal, i18n::tr};
+use crate::{
+    api,
+    dialogs::Modal,
+    i18n::{tr, trf},
+};
 
 pub const KOKORO_REQUIRED: &str = "Kokoro chưa được cài. Mở Cài đặt → Tài nguyên để tải.";
 pub const KOKORO_UNSUPPORTED: &str =
@@ -17,10 +21,16 @@ enum Stage {
     Idle,
     Starting,
     DownloadingModel,
+    DownloadingRuntime,
+    DownloadingGpu,
+    CheckingLocalGpu,
+    InstallingGpu,
     InstallingRuntime,
     Checking,
     Activating,
     Removing,
+    Removed,
+    GpuRemoved,
     Complete,
     Current,
 }
@@ -31,10 +41,16 @@ impl Stage {
             Self::Idle => return None,
             Self::Starting => "Đang bắt đầu…",
             Self::DownloadingModel => "Đang chuẩn bị mô hình Kokoro…",
-            Self::InstallingRuntime => "Đang tải và cài Python riêng cho Kokoro…",
+            Self::DownloadingRuntime => "Đang tải môi trường Kokoro…",
+            Self::DownloadingGpu => "Đang tải gói CUDA…",
+            Self::CheckingLocalGpu => "Đang kiểm tra các tệp CUDA cục bộ…",
+            Self::InstallingGpu => "Đang cài PyTorch CUDA vào môi trường riêng…",
+            Self::InstallingRuntime => "Đang cài Python riêng cho Kokoro…",
             Self::Checking => "Đang kiểm tra bằng cách tạo MP3…",
             Self::Activating => "Đang kích hoạt tài nguyên Kokoro…",
             Self::Removing => "Đang gỡ tài nguyên Kokoro…",
+            Self::Removed => "Đã gỡ tài nguyên Kokoro.",
+            Self::GpuRemoved => "Đã gỡ gói GPU.",
             Self::Complete => "Đã hoàn tất.",
             Self::Current => "Kokoro đã ở phiên bản hiện tại.",
         };
@@ -46,6 +62,8 @@ impl Stage {
 struct Progress {
     stage: Stage,
     busy: bool,
+    percent: u64,
+    reused: u8,
     error: Option<String>,
 }
 
@@ -53,6 +71,10 @@ struct Progress {
 pub struct Status {
     supported: bool,
     installed: bool,
+    gpu_installed: bool,
+    gpu_has_files: bool,
+    nvidia_detected: bool,
+    gpu_download_bytes: u64,
     current: bool,
     has_resources: bool,
     progress: Progress,
@@ -68,7 +90,7 @@ pub fn resources(props: &Props) -> Html {
     let status = use_state(|| None::<Status>);
     let error = use_state(|| None::<String>);
     let submitting = use_state(|| false);
-    let confirm_remove = use_state(|| false);
+    let confirm_remove = use_state(|| None::<&'static str>);
     let request = use_memo((), |_| Cell::new(false));
 
     {
@@ -84,7 +106,7 @@ pub fn resources(props: &Props) -> Html {
                     let (status, error, request, open) =
                         (status.clone(), error.clone(), request.clone(), open.clone());
                     spawn_local(async move {
-                        let result = api::kokoro_resources(None).await;
+                        let result = api::kokoro_resources(None, None).await;
                         request.set(false);
                         if open.get() {
                             match result {
@@ -124,11 +146,27 @@ pub fn resources(props: &Props) -> Html {
         );
         Callback::from(move |_| {
             submitting.set(true);
-            confirm_remove.set(false);
+            confirm_remove.set(None);
             error.set(None);
             let (status, error, submitting) = (status.clone(), error.clone(), submitting.clone());
             spawn_local(async move {
-                match api::kokoro_resources(Some(action)).await {
+                let local = if action == "install_gpu" {
+                    match api::choose("kokoro_gpu").await {
+                        Ok(Some(path)) => Some(path),
+                        Ok(None) => {
+                            submitting.set(false);
+                            return;
+                        }
+                        Err(message) => {
+                            error.set(Some(message));
+                            submitting.set(false);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                match api::kokoro_resources(Some(action), local).await {
                     Ok(value) => status.set(Some(value)),
                     Err(message) => error.set(Some(message)),
                 }
@@ -139,6 +177,11 @@ pub fn resources(props: &Props) -> Html {
     let busy = *submitting || status.as_ref().is_some_and(|value| value.progress.busy);
     let installed = status.as_ref().is_some_and(|value| value.installed);
     let current = status.as_ref().is_some_and(|value| value.current);
+    let gpu_installed = status.as_ref().is_some_and(|value| value.gpu_installed);
+    let gpu_has_files = status.as_ref().is_some_and(|value| value.gpu_has_files);
+    let nvidia = status.as_ref().is_some_and(|value| value.nvidia_detected);
+    let gpu_bytes = status.as_ref().map_or(0, |value| value.gpu_download_bytes);
+    let can_install_gpu = !busy && installed && nvidia && !gpu_installed && gpu_bytes > 0;
     let can_remove = status.as_ref().is_some_and(|value| value.has_resources);
     let progress = status.as_ref().map(|value| &value.progress);
     let problem = error
@@ -166,15 +209,56 @@ pub fn resources(props: &Props) -> Html {
                     } else if let Some(message) = progress.and_then(|p| p.stage.message()) {
                         <p role="status">{message}</p>
                     }
-                    if busy { <progress aria-label={tr("Tiến độ tài nguyên Kokoro")}></progress> }
+                    if let Some(progress) = progress {
+                        if progress.reused > 0 {
+                            <p>{trf("Đã bỏ qua tải lại {} tệp có sẵn.", &[&progress.reused.to_string()])}</p>
+                        }
+                        if (progress.busy || progress.percent > 0)
+                            && !matches!(progress.stage, Stage::Removing | Stage::Removed | Stage::GpuRemoved | Stage::Current) {
+                            <div class="batch-progress">
+                                <progress aria-label={tr("Tiến độ tài nguyên Kokoro")} max="100"
+                                    value={progress.percent.to_string()} />
+                                <p>{format!("{}%", progress.percent)}</p>
+                            </div>
+                        }
+                    }
                 </section>
-                if *confirm_remove {
+                <section class="dialog-section" aria-labelledby="kokoro-gpu-resource">
+                    <h3 id="kokoro-gpu-resource">{tr("GPU NVIDIA · CUDA 12.6")}</h3>
+                    <p>{if gpu_installed {
+                        tr("Đã cài gói GPU.")
+                    } else if !installed {
+                        tr("Cài Kokoro trước để thêm gói GPU.")
+                    } else if !nvidia {
+                        tr("Chưa phát hiện GPU NVIDIA có trình điều khiển hoạt động.")
+                    } else {
+                        tr("Chưa cài gói GPU NVIDIA.")
+                    }}</p>
+                    if nvidia && !gpu_installed && gpu_bytes > 0 {
+                        <p>{trf("Dung lượng tải gói GPU: {} GiB.", &[&format!("{:.1}", gpu_bytes as f64 / 1_073_741_824.0)])}</p>
+                    }
+                    <div class="modal-actions">
+                        <button type="button" class="button secondary" disabled={!can_install_gpu}
+                            onclick={submit("download_gpu")}>{tr("Tải GPU")}</button>
+                        <button type="button" class="button secondary" disabled={!can_install_gpu}
+                            onclick={submit("install_gpu")}>{tr("Cài GPU từ thư mục")}</button>
+                        if gpu_has_files {
+                            <button type="button" class="button secondary" disabled={busy || confirm_remove.is_some()}
+                                onclick={{let confirm = confirm_remove.clone(); move |_| confirm.set(Some("remove_gpu"))}}>{tr("Gỡ GPU")}</button>
+                        }
+                    </div>
+                </section>
+                if let Some(action) = *confirm_remove {
                     <section class="dialog-section">
-                        <p>{tr("Gỡ Python và mô hình Kokoro khỏi MTdic? Bạn vẫn có thể phát các MP3 đã lưu.")}</p>
+                        <p>{if action == "remove_gpu" {
+                            tr("Gỡ gói CUDA? Bạn vẫn có thể tạo MP3 bằng CPU.")
+                        } else {
+                            tr("Gỡ Python và mô hình Kokoro khỏi MTdic? Bạn vẫn có thể phát các MP3 đã lưu.")
+                        }}</p>
                         <div class="modal-actions">
                             <button type="button" class="button secondary"
-                                onclick={{let confirm = confirm_remove.clone(); move |_| confirm.set(false)}}>{tr("Hủy")}</button>
-                            <button type="button" class="button danger" onclick={submit("remove")}>{tr("Xác nhận gỡ")}</button>
+                                onclick={{let confirm = confirm_remove.clone(); move |_| confirm.set(None)}}>{tr("Hủy")}</button>
+                            <button type="button" class="button danger" onclick={submit(action)}>{tr("Xác nhận gỡ")}</button>
                         </div>
                     </section>
                 }
@@ -184,8 +268,8 @@ pub fn resources(props: &Props) -> Html {
                     onclick={submit("download")}>{tr("Tải")}</button>
                 <button type="button" class="button secondary" disabled={busy || !installed || current}
                     onclick={submit("update")}>{tr("Cập nhật")}</button>
-                <button type="button" class="button secondary" disabled={busy || !can_remove || *confirm_remove}
-                    onclick={{let confirm = confirm_remove.clone(); move |_| confirm.set(true)}}>{tr("Gỡ Kokoro")}</button>
+                <button type="button" class="button secondary" disabled={busy || !can_remove || confirm_remove.is_some()}
+                    onclick={{let confirm = confirm_remove.clone(); move |_| confirm.set(Some("remove"))}}>{tr("Gỡ Kokoro")}</button>
             </div>
         </Modal>
     }

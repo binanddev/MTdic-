@@ -24,20 +24,20 @@ In **Data → Export ZIP backup**, export your entries, notes, lists, and saved 
 | --- | --- |
 | Windows x64 | `MTdic_*_x64-setup.exe`. Bộ cài không ký, nên SmartScreen có thể hiện cảnh báo. Nếu máy thiếu WebView2, bộ cài cần Internet để tải runtime. |
 | Mac dùng chip Apple | `MTdic_*_aarch64.dmg`. Mở DMG và kéo MTdic vào Applications. |
-| Ubuntu 26.04 x86-64 | `MTdic_0.3.0_amd64.deb` trong release v0.3.0. |
+| Ubuntu 26.04 x86-64 | `MTdic_0.4.0_amd64.deb` trong release v0.4.0. |
 
 Nếu macOS yêu cầu xác nhận, thử mở MTdic rồi vào **System Settings → Privacy & Security → Open Anyway**. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
 
-[Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0)
+[Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.4.0)
 
 [Hướng dẫn cài đặt và sử dụng trên Windows và macOS · Windows and macOS installation and user guide](docs/windows-macos.md)
 
-**English.** Download `MTdic_0.3.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
+**English.** Download `MTdic_0.4.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
 
-**Tiếng Việt.** Tải `MTdic_0.3.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
+**Tiếng Việt.** Tải `MTdic_0.4.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
 
 ```bash
-sudo apt install ./MTdic_0.3.0_amd64.deb
+sudo apt install ./MTdic_0.4.0_amd64.deb
 ```
 
 ## Bắt đầu sử dụng
@@ -55,7 +55,9 @@ sudo apt install ./MTdic_0.3.0_amd64.deb
 
 Tìm kiếm hỗ trợ tiếng Việt không dấu, lỗi gõ nhẹ và các mục có liên quan. Để tìm một mục bằng từ đồng nghĩa hoặc cách diễn đạt khác do bạn chọn, thêm chúng vào trường **Từ khóa liên quan**.
 
-Khi tạo hàng loạt, Kokoro nạp mô hình một lần và xử lý từng mục từ hoặc câu ví dụ còn thiếu. MP3 đính kèm và MP3 đã tạo được giữ nguyên. Tác vụ cần systemd và cgroup v2 của Ubuntu. MTdic khuyến nghị có 4 GiB RAM khả dụng, hạn chế mức sử dụng từ 3 GiB và đặt trần 4 GiB cho tác vụ. Bạn có thể đóng hộp tiến trình trong lúc MTdic vẫn mở. Nếu tác vụ bị dừng, chạy lại sẽ tiếp tục với các mục còn thiếu.
+MTdic quét trước để đếm các tệp MP3 cần tạo, sau đó chờ bạn bấm **Bắt đầu tạo MP3**. Bạn có thể chọn giới hạn RAM 4, 6, 8 hoặc 12 GiB. Khi chạy CPU, tác vụ dùng tối đa 1, 2, 3 hoặc 4 tiến trình Kokoro tương ứng, tùy số lõi và RAM đang khả dụng. MTdic lưu từng MP3 ngay khi tạo xong. Nếu tác vụ dừng, quét lại sẽ tiếp tục với các mục còn thiếu. Bạn có thể đóng hộp tiến trình trong lúc MTdic vẫn mở. Tác vụ cần systemd và cgroup v2 của Ubuntu.
+
+Chọn **Tự động**, **CPU** hoặc **GPU** trước khi bắt đầu. **Tự động** dùng GPU khi PyTorch kiểm tra được khả năng chạy Kokoro trên GPU, và dùng CPU trong các trường hợp còn lại. Trên Ubuntu x86-64, cài thêm gói **GPU NVIDIA · CUDA 12.6** trong **Cài đặt → Tài nguyên** để dùng GPU. Gói này cần trình điều khiển NVIDIA đang hoạt động. [Cài và xây dựng gói GPU](docs/kokoro-cuda.md)
 
 ### Soạn ghi chú nhanh
 

@@ -4,11 +4,11 @@
 
 ## Tiếng Việt
 
-Tải bộ cài trong mục **Assets** của [MTdic 0.3.0 trên GitHub](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0).
+Tải bộ cài trong mục **Assets** của [MTdic 0.4.0 trên GitHub](https://github.com/binanddev/MTdic-/releases/tag/v0.4.0).
 
 ### Cài trên Windows
 
-1. Tải `MTdic_0.3.0_x64-setup.exe` cho Windows x64.
+1. Tải `MTdic_0.4.0_x64-setup.exe` cho Windows x64.
 2. Mở tệp `.exe`, làm theo trình cài đặt. Nếu máy chưa có WebView2, hãy kết nối Internet để trình cài đặt tải runtime.
 3. Mở menu **Start**, tìm **MTdic** và mở ứng dụng.
 
@@ -16,7 +16,7 @@ Bộ cài tải từ GitHub có thể hiện cảnh báo SmartScreen vì chưa k
 
 ### Cài trên macOS
 
-1. Trên Mac dùng chip Apple, tải `MTdic_0.3.0_aarch64.dmg`. Xem mục **Chip** trong ** → About This Mac** để kiểm tra máy. [Cách nhận biết chip của máy Mac](https://support.apple.com/en-us/116943)
+1. Trên Mac dùng chip Apple, tải `MTdic_0.4.0_aarch64.dmg`. Xem mục **Chip** trong ** → About This Mac** để kiểm tra máy. [Cách nhận biết chip của máy Mac](https://support.apple.com/en-us/116943)
 2. Mở tệp `.dmg`, kéo **MTdic** vào thư mục **Applications**, rồi mở MTdic từ thư mục đó.
 3. Nếu macOS yêu cầu xác nhận nhà phát triển, hãy thử mở MTdic một lần. Với bộ cài lấy từ GitHub Releases chính thức ở trên, vào **System Settings → Privacy & Security → Open Anyway** rồi xác nhận. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
 
@@ -33,11 +33,11 @@ Bộ cài tải từ GitHub có thể hiện cảnh báo SmartScreen vì chưa k
 
 ## English
 
-Download an installer under **Assets** on the [MTdic 0.3.0 GitHub release](https://github.com/binanddev/MTdic-/releases/tag/v0.3.0).
+Download an installer under **Assets** on the [MTdic 0.4.0 GitHub release](https://github.com/binanddev/MTdic-/releases/tag/v0.4.0).
 
 ### Install on Windows
 
-1. Download `MTdic_0.3.0_x64-setup.exe` for Windows x64.
+1. Download `MTdic_0.4.0_x64-setup.exe` for Windows x64.
 2. Open the `.exe` and follow the installer. If WebView2 is missing, connect to the internet so the installer can download it.
 3. Open **Start**, search for **MTdic**, and launch the app.
 
@@ -45,7 +45,7 @@ Windows SmartScreen may warn about the unsigned installer. Some Windows security
 
 ### Install on macOS
 
-1. On a Mac with Apple silicon, download `MTdic_0.3.0_aarch64.dmg`. To check your Mac, look for **Chip** in ** → About This Mac**. [Identify your Mac's chip](https://support.apple.com/en-us/116943)
+1. On a Mac with Apple silicon, download `MTdic_0.4.0_aarch64.dmg`. To check your Mac, look for **Chip** in ** → About This Mac**. [Identify your Mac's chip](https://support.apple.com/en-us/116943)
 2. Open the `.dmg`, drag **MTdic** to **Applications**, and launch MTdic from that folder.
 3. If macOS asks you to verify the developer, try opening MTdic once. For an installer from the official GitHub release above, open **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple's instructions](https://support.apple.com/en-us/102445)
 

@@ -6,6 +6,7 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
+mod gpu;
 pub mod resources;
 
 use crate::dictionary::AppResult;
@@ -24,8 +25,7 @@ pub const SETUP_ERROR: &str =
     "Không thể thiết lập Kokoro. Kiểm tra kết nối mạng và dung lượng trống rồi thử lại.";
 pub const NOT_INSTALLED: &str = "Kokoro chưa được cài. Mở Cài đặt → Tài nguyên để tải.";
 pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-const UNSUPPORTED: &str =
-    "Kokoro chỉ tạo MP3 trên Ubuntu x86-64. Bạn vẫn có thể phát MP3 đã lưu.";
+const UNSUPPORTED: &str = "Kokoro chỉ tạo MP3 trên Ubuntu x86-64. Bạn vẫn có thể phát MP3 đã lưu.";
 const GENERATE_ERROR: &str = "Không tạo được MP3 bằng Kokoro.";
 
 fn run(command: &mut Command) -> AppResult<()> {
@@ -41,25 +41,104 @@ fn run(command: &mut Command) -> AppResult<()> {
     .into())
 }
 
-fn download(name: &str, destination: &Path, sha256: &str) -> AppResult<()> {
-    let directory = destination.parent().ok_or("Invalid download path")?;
-    let temporary = tempfile::NamedTempFile::new_in(directory)?;
-    run(Command::new("/usr/bin/wget")
-        .args([
-            "--no-config",
-            "--no-hsts",
-            "--no-verbose",
-            "--timeout=30",
-            "--tries=3",
-            "-O",
-        ])
-        .arg(temporary.path())
-        .arg(format!("{RESOURCE_URL}/{name}")))?;
-    if !matches_sha256(temporary.path(), sha256)? {
-        return Err("SHA-256 does not match the expected download".into());
+const DOWNLOAD_ERROR: &str = "Không tải được tài nguyên. Hãy thử lại.";
+const CHECKSUM_ERROR: &str = "Tệp tải về không khớp SHA-256. Hãy thử lại.";
+
+struct Asset<'a> {
+    name: &'a str,
+    sha256: &'a str,
+    bytes: u64,
+}
+
+const MODEL_ASSETS: [Asset<'static>; 3] = [
+    Asset {
+        name: "config.json",
+        sha256: CONFIG_SHA256,
+        bytes: 2351,
+    },
+    Asset {
+        name: "kokoro-v1_0.pth",
+        sha256: WEIGHTS_SHA256,
+        bytes: 327_212_226,
+    },
+    Asset {
+        name: "af_heart.pt",
+        sha256: VOICE_SHA256,
+        bytes: 523_425,
+    },
+];
+const RUNTIME_ASSET: Asset<'static> = Asset {
+    name: RUNTIME_ARCHIVE,
+    sha256: RUNTIME_SHA256,
+    bytes: 399_104_000,
+};
+const DOWNLOAD_BYTES: u64 =
+    MODEL_ASSETS[0].bytes + MODEL_ASSETS[1].bytes + MODEL_ASSETS[2].bytes + RUNTIME_ASSET.bytes;
+
+impl Asset<'_> {
+    fn valid(&self, file: &Path) -> AppResult<bool> {
+        match file.metadata() {
+            Ok(metadata) if metadata.is_file() && metadata.len() == self.bytes => {
+                matches_sha256(file, self.sha256.trim())
+            }
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
-    temporary.persist(destination)?;
-    Ok(())
+
+    fn obtain(&self, directory: &Path, progress: &mut impl FnMut(u64, bool)) -> AppResult<PathBuf> {
+        self.obtain_from(&format!("{RESOURCE_URL}/{}", self.name), directory, progress)
+    }
+
+    fn obtain_from(
+        &self,
+        url: &str,
+        directory: &Path,
+        progress: &mut impl FnMut(u64, bool),
+    ) -> AppResult<PathBuf> {
+        let destination = directory.join(self.name);
+        if self.valid(&destination)? {
+            progress(self.bytes, true);
+            return Ok(destination);
+        }
+
+        let temporary = tempfile::NamedTempFile::new_in(directory)?;
+        let mut child = Command::new("/usr/bin/wget")
+            .args([
+                "--no-config",
+                "--no-hsts",
+                "--quiet",
+                "--timeout=30",
+                "--tries=3",
+                "-O",
+            ])
+            .arg(temporary.path())
+            .arg(url)
+            .stdout(Stdio::null())
+            .spawn()?;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                if !status.success() {
+                    return Err(DOWNLOAD_ERROR.into());
+                }
+                break;
+            }
+            let bytes = temporary
+                .as_file()
+                .metadata()
+                .map_or(0, |entry| entry.len())
+                .min(self.bytes);
+            progress(bytes, false);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if !self.valid(temporary.path())? {
+            return Err(CHECKSUM_ERROR.into());
+        }
+        temporary.persist(&destination)?;
+        progress(self.bytes, false);
+        Ok(destination)
+    }
 }
 
 fn matches_sha256(path: &Path, digest: &str) -> AppResult<bool> {
@@ -68,19 +147,16 @@ fn matches_sha256(path: &Path, digest: &str) -> AppResult<bool> {
     Ok(format!("{:x}", hasher.finalize()) == digest)
 }
 
-fn prepare_runtime(runtime: &Path) -> AppResult<PathBuf> {
+fn prepare_runtime(runtime: &Path, archive: &Path) -> AppResult<PathBuf> {
     if !SUPPORTED {
         return Err(UNSUPPORTED.into());
     }
     let staging = tempfile::tempdir_in(runtime)?;
-    let archive = staging.path().join(RUNTIME_ARCHIVE);
-    download(RUNTIME_ARCHIVE, &archive, RUNTIME_SHA256.trim())?;
     run(Command::new("/usr/bin/tar")
         .args(["--extract", "--no-same-owner", "--file"])
-        .arg(&archive)
+        .arg(archive)
         .arg("--directory")
         .arg(staging.path()))?;
-    fs::remove_file(archive)?;
 
     run(Command::new("/usr/bin/tar")
         .args(["--extract", "--no-same-owner", "--file"])
@@ -144,23 +220,22 @@ fn prepare_runtime(runtime: &Path) -> AppResult<PathBuf> {
     Ok(python)
 }
 
-fn prepare_model(model: &Path, previous: Option<&Path>) -> AppResult<()> {
-    fs::create_dir_all(&model)?;
-    for (local, digest) in [
-        ("config.json", CONFIG_SHA256),
-        ("kokoro-v1_0.pth", WEIGHTS_SHA256),
-        ("af_heart.pt", VOICE_SHA256),
-    ] {
-        let destination = model.join(local);
-        if let Some(existing) = previous.map(|directory| directory.join(local)) {
-            if existing.is_file() && matches_sha256(&existing, digest)? {
-                fs::hard_link(&existing, &destination)
-                    .or_else(|_| fs::copy(existing, &destination).map(drop))?;
-                continue;
-            }
+fn stage_model_asset(
+    asset: &Asset<'_>,
+    model: &Path,
+    previous: Option<&Path>,
+    downloads: &Path,
+    progress: &mut impl FnMut(u64, bool),
+) -> AppResult<()> {
+    let source = match previous.map(|directory| directory.join(asset.name)) {
+        Some(existing) if asset.valid(&existing)? => {
+            progress(asset.bytes, true);
+            existing
         }
-        download(local, &destination, digest)?;
-    }
+        _ => asset.obtain(downloads, progress)?,
+    };
+    let destination = model.join(asset.name);
+    fs::hard_link(&source, &destination).or_else(|_| fs::copy(source, destination).map(drop))?;
     Ok(())
 }
 
@@ -238,16 +313,23 @@ impl Cache {
     }
 }
 
-fn speech_command(data: &Path) -> AppResult<Command> {
+fn speech_command(data: &Path, gpu_site: Option<&Path>) -> AppResult<Command> {
     let installed = resources::installed(data).ok_or(NOT_INSTALLED)?;
-    Ok(command(data, &installed.python, &installed.model))
+    let mut command = command(data, &installed.python, &installed.model);
+    if let Some(site) = gpu_site {
+        command.env(GPU_SITE_ENV, site);
+    }
+    Ok(command)
 }
+
+const GPU_SITE_ENV: &str = "MTDIC_KOKORO_GPU_SITE";
 
 fn command(data: &Path, python: &Path, model: &Path) -> Command {
     let mut command = Command::new(python);
     command
         .args(["-I", "-c", include_str!("kokoro.py")])
         .arg(model)
+        .env_remove(GPU_SITE_ENV)
         .env("HF_HOME", data.join("kokoro/huggingface"))
         .env("HF_HUB_OFFLINE", "1")
         .env("TRANSFORMERS_OFFLINE", "1");
@@ -272,38 +354,119 @@ pub fn mp3(data: &Path, text: &str) -> AppResult<Vec<u8>> {
     input.write_all(text.trim().as_bytes())?;
     input.rewind()?;
     let output = cache.temporary_mp3()?;
-    run(speech_command(data)?
-        .arg(output.path())
-        .stdin(Stdio::from(input)))
-    .map_err(|error| {
-        eprintln!("Kokoro generation failed: {error}");
-        GENERATE_ERROR
-    })?;
-    let bytes = read_mp3(output.path())?.ok_or(GENERATE_ERROR)?;
+    let mut render = |device: Device, gpu_site: Option<&Path>| -> AppResult<Vec<u8>> {
+        input.rewind()?;
+        run(speech_command(data, gpu_site)?
+            .arg(output.path())
+            .arg(device.argument())
+            .stdin(Stdio::from(input.try_clone()?)))?;
+        read_mp3(output.path())?.ok_or(GENERATE_ERROR.into())
+    };
+    let accelerated = gpu::site(data).and_then(|site| match render(Device::Gpu, Some(&site)) {
+        Ok(bytes) => Some(bytes),
+        Err(error) => {
+            eprintln!("Kokoro GPU playback fell back to CPU: {error}");
+            None
+        }
+    });
+    let bytes = match accelerated {
+        Some(bytes) => bytes,
+        None => render(Device::Cpu, None).map_err(|error| {
+            eprintln!("Kokoro generation failed: {error}");
+            if error.to_string() == NOT_INSTALLED {
+                NOT_INSTALLED
+            } else {
+                GENERATE_ERROR
+            }
+        })?,
+    };
     cache.publish(output, text)?;
     Ok(bytes)
 }
 
+pub fn gpu_installed(data: &Path) -> bool {
+    gpu::site(data).is_some()
+}
+
+pub const GPU_UNAVAILABLE: &str = gpu::UNSUPPORTED_GPU;
+pub const GPU_NOT_INSTALLED: &str = "Chưa cài gói GPU NVIDIA. Mở Cài đặt → Tài nguyên để cài.";
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Device {
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl Device {
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Cpu => "cpu",
+            Self::Gpu => "gpu",
+        }
+    }
+}
+
 pub struct BatchSpeech {
+    pub device: Device,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
 
 impl BatchSpeech {
-    pub fn start(data: &Path) -> AppResult<Self> {
-        let mut child = speech_command(data)?
+    pub fn start(data: &Path, requested: Device, threads: usize) -> AppResult<Self> {
+        match (requested, gpu::site(data)) {
+            (Device::Cpu, _) | (Device::Auto, None) => {
+                Self::launch(data, Device::Cpu, threads, None)
+            }
+            (Device::Gpu, None) => Err(GPU_NOT_INSTALLED.into()),
+            (Device::Gpu, Some(site)) => Self::launch(data, Device::Gpu, threads, Some(&site)),
+            (Device::Auto, Some(site)) => {
+                match Self::launch(data, Device::Gpu, threads, Some(&site)) {
+                    Ok(speech) => Ok(speech),
+                    Err(error) => {
+                        eprintln!("Kokoro batch fell back to CPU: {error}");
+                        Self::launch(data, Device::Cpu, threads, None)
+                    }
+                }
+            }
+        }
+    }
+
+    fn launch(
+        data: &Path,
+        requested: Device,
+        threads: usize,
+        gpu_site: Option<&Path>,
+    ) -> AppResult<Self> {
+        let mut child = speech_command(data, gpu_site)?
             .arg("--batch")
+            .arg(requested.argument())
+            .arg(threads.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let input = child.stdin.take().expect("piped Kokoro input");
         let output = BufReader::new(child.stdout.take().expect("piped Kokoro output"));
-        Ok(Self {
+        let mut speech = Self {
+            device: Device::Cpu,
             child,
             input,
             output,
-        })
+        };
+        let mut response = String::new();
+        speech.output.read_line(&mut response)?;
+        speech.device = match response.trim_end() {
+            "ready:cpu" => Device::Cpu,
+            "ready:gpu" => Device::Gpu,
+            "gpu_unavailable" => return Err(GPU_UNAVAILABLE.into()),
+            _ if requested == Device::Gpu => return Err(GPU_UNAVAILABLE.into()),
+            _ => return Err(GENERATE_ERROR.into()),
+        };
+        Ok(speech)
     }
 
     pub fn render(
@@ -322,6 +485,7 @@ impl BatchSpeech {
         match response.trim_end() {
             "ok" if open_mp3(output.path())?.is_some() => Ok(Some(output)),
             "ok" | "failed" => Ok(None),
+            "gpu_failed" => Err(GPU_UNAVAILABLE.into()),
             _ => Err(GENERATE_ERROR.into()),
         }
     }
@@ -331,5 +495,32 @@ impl Drop for BatchSpeech {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_verified_asset_does_not_download_again() -> AppResult<()> {
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("config.json");
+        fs::write(&file, b"abc")?;
+        let asset = Asset {
+            name: "config.json",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            bytes: 3,
+        };
+        let mut snapshots = Vec::new();
+        assert_eq!(
+            asset.obtain(directory.path(), &mut |bytes, reused| snapshots
+                .push((bytes, reused)))?,
+            file
+        );
+        assert_eq!(snapshots, [(3, true)]);
+        fs::write(&file, b"xyz")?;
+        assert!(!asset.valid(&file)?);
+        Ok(())
     }
 }

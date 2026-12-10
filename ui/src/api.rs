@@ -36,16 +36,22 @@ pub async fn dictionary<T: DeserializeOwned>(action: &str, args: Value) -> Resul
         .map_err(crate::i18n::error)
 }
 
-pub async fn audio_batch(start: bool) -> Result<crate::audio_batch::Status, String> {
-    invoke("audio_batch", json!({ "start": start }))
+pub async fn audio_batch(request: Option<Value>) -> Result<crate::audio_batch::Status, String> {
+    invoke("audio_batch", json!({ "request": request }))
         .await
         .map_err(crate::i18n::error)
 }
 
-pub async fn kokoro_resources(action: Option<&str>) -> Result<crate::resources::Status, String> {
-    invoke("kokoro_resources", json!({ "action": action }))
-        .await
-        .map_err(crate::i18n::error)
+pub async fn kokoro_resources(
+    action: Option<&str>,
+    local: Option<String>,
+) -> Result<crate::resources::Status, String> {
+    invoke(
+        "kokoro_resources",
+        json!({ "action": action, "local": local }),
+    )
+    .await
+    .map_err(crate::i18n::error)
 }
 
 pub async fn choose(kind: &str) -> Result<Option<String>, String> {

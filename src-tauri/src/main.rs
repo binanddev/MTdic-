@@ -18,13 +18,14 @@ fn kokoro_resources(
     app: AppHandle,
     job: tauri::State<'_, kokoro::resources::Job>,
     action: Option<kokoro::resources::Action>,
+    local: Option<std::path::PathBuf>,
 ) -> Result<kokoro::resources::Status, String> {
     let data = app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
     if let (true, Some(action)) = (kokoro::SUPPORTED, action) {
-        job.start(data.clone(), action);
+        job.start(data.clone(), action, local);
     }
     Ok(job.status(&data))
 }
@@ -33,16 +34,17 @@ fn kokoro_resources(
 fn audio_batch(
     app: AppHandle,
     job: tauri::State<'_, audio_batch::Job>,
-    start: bool,
+    request: Option<audio_batch::Request>,
 ) -> Result<audio_batch::Status, String> {
-    if start && kokoro::SUPPORTED {
-        let data = app
-            .path()
-            .app_data_dir()
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    if let (true, Some(request)) = (kokoro::SUPPORTED, request) {
+        job.request(data.clone(), request)
             .map_err(|error| error.to_string())?;
-        job.start(data);
     }
-    Ok(job.status())
+    Ok(job.status(&data))
 }
 
 #[tauri::command]
@@ -114,7 +116,7 @@ async fn choose_path(
                     &["txt"],
                 )
                 .blocking_pick_file(),
-            "audio" => dialog.blocking_pick_folder(),
+            "audio" | "kokoro_gpu" => dialog.blocking_pick_folder(),
             "export" => dialog
                 .add_filter("ZIP", &["zip"])
                 .set_file_name("MTdic-backup.zip")
@@ -142,10 +144,17 @@ async fn choose_path(
 fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new(audio_batch::WORKER_FLAG)) {
-        let Some(data) = args.next() else {
+        let (Some(data), Some(options), Some(total)) = (args.next(), args.next(), args.next())
+        else {
             std::process::exit(2)
         };
-        if audio_batch::worker(std::path::Path::new(&data)).is_err() {
+        let (Some(options), Some(total)) = (
+            serde_json::from_str(&options.to_string_lossy()).ok(),
+            total.to_string_lossy().parse().ok(),
+        ) else {
+            std::process::exit(2)
+        };
+        if audio_batch::worker(std::path::Path::new(&data), options, total).is_err() {
             std::process::exit(1);
         }
         return;
