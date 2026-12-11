@@ -48,6 +48,23 @@ fn audio_batch(
 }
 
 #[tauri::command]
+async fn audio_colab(
+    app: AppHandle,
+    action: audio_batch::colab::Action,
+    path: std::path::PathBuf,
+) -> Result<usize, String> {
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        audio_batch::colab::run(&data, action, &path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn dictionary(app: AppHandle, action: String, mut args: Value) -> Result<Value, String> {
     let data = app
         .path()
@@ -117,13 +134,25 @@ async fn choose_path(
                 )
                 .blocking_pick_file(),
             "audio" | "kokoro_gpu" => dialog.blocking_pick_folder(),
-            "export" => dialog
+            "export_dictionary" => dialog
+                .add_filter("ZIP", &["zip"])
+                .set_file_name("MTdic-dictionary.zip")
+                .blocking_save_file(),
+            "export_full" => dialog
                 .add_filter("ZIP", &["zip"])
                 .set_file_name("MTdic-backup.zip")
                 .blocking_save_file(),
             "completion_export" => dialog
                 .add_filter("TXT", &["txt"])
                 .set_file_name("MTdic-bo-sung-tu.txt")
+                .blocking_save_file(),
+            "colab_json" => dialog
+                .add_filter("JSON", &["json"])
+                .set_file_name("MTdic-missing-audio.json")
+                .blocking_save_file(),
+            "colab_notebook" => dialog
+                .add_filter("Jupyter Notebook", &["ipynb"])
+                .set_file_name("MTdic-Colab-Audio.ipynb")
                 .blocking_save_file(),
             _ => return Err("Loại hộp thoại không hợp lệ.".to_owned()),
         };
@@ -167,6 +196,7 @@ fn main() {
             dictionary,
             choose_path,
             audio_batch,
+            audio_colab,
             kokoro_resources
         ])
         .run(tauri::generate_context!())

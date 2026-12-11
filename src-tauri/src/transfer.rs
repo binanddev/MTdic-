@@ -1,4 +1,5 @@
 mod archive;
+mod snapshot;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rusqlite::{params, Connection, TransactionBehavior};
@@ -16,8 +17,9 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::{lists, study};
 
 use crate::dictionary::{
-    example_key, examples, existing, field, group, insert_examples, insert_word, now, prune_audio,
-    validate_entry, AppResult, Entry, Example, StoredWord, WORD_COLUMNS,
+    example_key, examples, existing, field, group, insert_examples, insert_word, merge_entries,
+    now, prune_audio, set_usages, usages, validate_entry, AppResult, Entry, Example, StoredWord,
+    WORD_COLUMNS,
 };
 
 const MAX_AUDIO: usize = 12 * 1024 * 1024;
@@ -26,12 +28,18 @@ fn version() -> String {
     "1.0".to_owned()
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Deserialize, Serialize)]
 struct Backup {
     #[serde(default = "version")]
     version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exported_at: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    dictionary_only: bool,
     words: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lists: Vec<lists::BackupList>,
@@ -66,11 +74,21 @@ pub struct Import {
     content: String,
     audio_dir: Option<PathBuf>,
     mode: Option<Mode>,
+    #[serde(default)]
+    replace_all: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ExportScope {
+    Dictionary,
+    Full,
 }
 
 #[derive(Deserialize)]
 pub struct Export {
     path: PathBuf,
+    scope: Option<ExportScope>,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +149,7 @@ pub fn parse_text(content: &str) -> AppResult<Vec<Entry>> {
             family_group: parts.get(4).map(|value| (*value).to_owned()),
             audio_file: None,
             examples: Vec::new(),
+            usages: Vec::new(),
         });
     }
     Ok(words)
@@ -155,6 +174,7 @@ fn parse(args: &Import, zip: Option<&mut archive::Source>) -> AppResult<Backup> 
         Format::Text => Backup {
             version: version(),
             exported_at: None,
+            dictionary_only: false,
             words: parse_text(content)?,
             lists: Vec::new(),
             family_aliases: BTreeMap::new(),
@@ -165,31 +185,24 @@ fn parse(args: &Import, zip: Option<&mut archive::Source>) -> AppResult<Backup> 
     if backup.version != "1.0" {
         return Err("File JSON phải dùng định dạng phiên bản 1.0.".into());
     }
-    let mut seen = HashSet::new();
-    let mut words = Vec::new();
+    let mut indices = HashMap::<String, usize>::new();
+    let mut words = Vec::<Entry>::new();
+    let mut groups = HashSet::new();
     for (index, entry) in std::mem::take(&mut backup.words).into_iter().enumerate() {
         let entry =
             validate_entry(entry).map_err(|error| format!("Mục từ {}: {error}", index + 1))?;
-        if !seen.insert((
-            entry.word.to_ascii_lowercase(),
-            entry.pos.to_ascii_lowercase(),
-        )) {
-            return Err(format!(
-                "Mục từ {}: cặp {} ({}) bị lặp trong dữ liệu nhập.",
-                index + 1,
-                entry.word,
-                entry.pos
-            )
-            .into());
+        if let Some(group) = &entry.family_group {
+            groups.insert(group.clone());
         }
-        words.push(entry);
+        let key = entry.word.to_ascii_lowercase();
+        if let Some(&position) = indices.get(&key) {
+            merge_entries(&mut words[position], entry);
+        } else {
+            indices.insert(key, words.len());
+            words.push(entry);
+        }
     }
     backup.words = words;
-    let groups: HashSet<&str> = backup
-        .words
-        .iter()
-        .filter_map(|entry| entry.family_group.as_deref())
-        .collect();
     for (alias, target) in &backup.family_aliases {
         if field(alias, "Tên nhóm thay thế", 160, true)? != *alias
             || !groups.contains(target.as_str())
@@ -218,6 +231,14 @@ pub fn preview(db: &mut Connection, args: Import) -> AppResult<Value> {
         );
     }
     let mut zip = open_zip(&args)?;
+    if let Some(source) = &mut zip {
+        if let Some(manifest) = snapshot::manifest(source)? {
+            return Ok(json!({
+                "full_backup": true, "total": manifest.total, "audio": manifest.audio,
+                "added": 0, "existing": 0, "conflicts": [],
+            }));
+        }
+    }
     let backup = parse(&args, zip.as_mut())?;
     let tx = db.transaction()?;
     let mut conflicts = Vec::new();
@@ -315,7 +336,10 @@ fn find_audio<'a>(
     explicit
         .map(str::to_owned)
         .into_iter()
-        .chain([format!("{word}-{pos}.mp3"), format!("{word}.mp3")])
+        .chain(std::iter::once(format!("{word}-{pos}.mp3")))
+        .chain(pos.split(',').map(str::trim).filter(|part| !part.is_empty() && *part != pos)
+            .map(|part| format!("{word}-{part}.mp3")))
+        .chain(std::iter::once(format!("{word}.mp3")))
         .find_map(|name| {
             files
                 .get(&name.to_lowercase())
@@ -407,11 +431,29 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
         return Ok(serde_json::to_value(counts)?);
     }
 
+    let mut zip = open_zip(&args)?;
+    if let Some(source) = &mut zip {
+        if let Some(manifest) = snapshot::manifest(source)? {
+            if !args.replace_all {
+                return Err("Hãy xác nhận thay thế toàn bộ dữ liệu để khôi phục bản sao lưu.".into());
+            }
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            snapshot::restore(&tx, source, &manifest)?;
+            tx.commit()?;
+            return Ok(serde_json::to_value(Counts {
+                added: manifest.total,
+                audio: manifest.audio,
+                ..Counts::default()
+            })?);
+        }
+    }
+    if args.replace_all {
+        return Err("Bản sao lưu toàn bộ không hợp lệ.".into());
+    }
     let mode = args
         .mode
         .as_ref()
         .ok_or("Hãy chọn cách xử lý các mục từ đã tồn tại.")?;
-    let mut zip = open_zip(&args)?;
     let backup = parse(&args, zip.as_mut())?;
     let restoring_zip = zip.is_some();
     let mut audio_source = match zip {
@@ -434,7 +476,7 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
     for entry in &backup.words {
         let found = existing(&tx, entry)?;
         if found.is_some() {
-            conflicts.insert(archive::word_key(&entry.word, &entry.pos));
+            conflicts.insert(entry.word.to_ascii_lowercase());
         }
         let audio = match (found, mode) {
             (None, _) => {
@@ -451,7 +493,7 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
             }
             (Some(word), Mode::Overwrite) => {
                 let mut audio = import_audio(&tx, entry, &files, &backup.audio)?;
-                if !restoring_zip && !has_asset(&tx, audio.as_deref())? {
+                if (!restoring_zip || backup.dictionary_only) && !has_asset(&tx, audio.as_deref())? {
                     audio = word.audio_file.or(audio);
                 }
                 let family = if restoring_zip {
@@ -459,12 +501,18 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
                 } else {
                     word.family_id
                 };
+                let pos = if !restoring_zip && entry.pos.is_empty() {
+                    &word.pos
+                } else {
+                    &entry.pos
+                };
                 tx.execute(
-                    "UPDATE words SET ipa = ?, meaning = ?, audio_file = ?, family_id = ?,
+                    "UPDATE words SET pos = ?, ipa = ?, meaning = ?, audio_file = ?, family_id = ?,
                      updated_at = ?, keywords = COALESCE(?, keywords), note = COALESCE(?, note),
                      lookup_count = COALESCE(?, lookup_count),
                      suggestions_enabled = COALESCE(?, suggestions_enabled) WHERE id = ?",
                     params![
+                        pos,
                         entry.ipa,
                         entry.meaning,
                         audio,
@@ -477,6 +525,7 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
                         word.id
                     ],
                 )?;
+                set_usages(&tx, &word.id, &entry.usages)?;
                 tx.execute("DELETE FROM examples WHERE word_id = ?", [&word.id])?;
                 insert_examples(&tx, &word.id, &entry.examples)?;
                 study::restore_events(&tx, &word.id, &entry.suggestion_history)?;
@@ -484,7 +533,8 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
                 audio
             }
             (Some(word), Mode::Merge) => {
-                let previous: HashSet<_> = examples(&tx, &word.id)?
+                let mut merged = backup_entry(&tx, &word, None, false)?;
+                let previous: HashSet<_> = merged.examples
                     .iter()
                     .map(|example| example_key(&example.sentence))
                     .collect();
@@ -506,11 +556,16 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
                     Some(id) => Some(id.clone()),
                     None => group(&tx, entry.family_group.as_deref())?,
                 };
-                if added > 0 || family != word.family_id {
+                let previous_usages = merged.usages.clone();
+                merge_entries(&mut merged, entry.clone());
+                if added > 0 || family != word.family_id || merged.pos != word.pos
+                    || merged.usages != previous_usages
+                {
                     tx.execute(
-                        "UPDATE words SET family_id = ?, updated_at = ? WHERE id = ?",
-                        params![family, now(), word.id],
+                        "UPDATE words SET pos = ?, meaning = ?, family_id = ?, updated_at = ? WHERE id = ?",
+                        params![merged.pos, merged.meaning, family, now(), word.id],
                     )?;
+                    set_usages(&tx, &word.id, &merged.usages)?;
                 }
                 counts.merged += 1;
                 continue;
@@ -553,16 +608,20 @@ pub fn export(db: &mut Connection, database: &Path, args: Export) -> AppResult<V
         return Err("Hãy chọn vị trí khác cho bản sao lưu ZIP.".into());
     }
     let tx = db.transaction()?;
-    let mut backup = read_backup(&tx)?;
-    let audio = archive::write(
-        &args.path,
-        &tx,
-        data_directory(database)?,
-        &mut backup,
-        true,
-    )?;
+    let data = data_directory(database)?;
+    let (total, audio) = match args.scope {
+        Some(ExportScope::Full) => {
+            let backup = snapshot::write(&args.path, &tx, data, true)?;
+            (backup.total, backup.audio)
+        }
+        scope => {
+            let mut backup = read_backup(&tx, matches!(scope, Some(ExportScope::Dictionary)))?;
+            let audio = archive::write(&args.path, &tx, data, &mut backup, true)?;
+            (backup.words.len(), audio)
+        }
+    };
     tx.commit()?;
-    Ok(json!({ "total": backup.words.len(), "audio": audio }))
+    Ok(json!({ "total": total, "audio": audio }))
 }
 
 pub fn clear(db: &mut Connection, database: &Path, args: Clear) -> AppResult<Value> {
@@ -577,8 +636,7 @@ pub fn clear(db: &mut Connection, database: &Path, args: Clear) -> AppResult<Val
     ));
     db.pragma_update(None, "secure_delete", true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut backup = read_backup(&tx)?;
-    archive::write(&target, &tx, data_directory(database)?, &mut backup, false).map_err(
+    let backup = snapshot::write(&target, &tx, data_directory(database)?, false).map_err(
         |error| {
             format!(
                 "Không lưu được bản sao tại {}. Từ điển vẫn còn nguyên. {error}",
@@ -591,10 +649,37 @@ pub fn clear(db: &mut Connection, database: &Path, args: Clear) -> AppResult<Val
                       DELETE FROM audio_assets; DELETE FROM pronunciation_audio;",
     )?;
     tx.commit()?;
-    Ok(json!({ "total": backup.words.len(), "path": target }))
+    Ok(json!({ "total": backup.total, "path": target }))
 }
 
-fn read_backup(db: &Connection) -> AppResult<Backup> {
+fn backup_entry(
+    db: &Connection,
+    word: &StoredWord,
+    family_group: Option<String>,
+    personal: bool,
+) -> AppResult<Entry> {
+    let examples = examples(db, &word.id)?
+        .into_iter()
+        .map(|example| Example { id: None, ..example })
+        .collect();
+    Ok(Entry {
+        word: word.word.clone(),
+        pos: word.pos.clone(),
+        ipa: word.ipa.clone(),
+        meaning: word.meaning.clone(),
+        keywords: personal.then(|| word.keywords.clone()),
+        note: personal.then(|| word.note.clone()),
+        lookup_count: personal.then_some(word.lookup_count),
+        suggestions_enabled: personal.then_some(word.suggestions_enabled),
+        suggestion_history: if personal { study::events(db, &word.id)? } else { Vec::new() },
+        family_group,
+        audio_file: word.audio_file.clone(),
+        examples,
+        usages: usages(db, &word.id)?,
+    })
+}
+
+fn read_backup(db: &Connection, dictionary_only: bool) -> AppResult<Backup> {
     let mut labels: HashMap<String, String> = HashMap::new();
     let mut aliases = BTreeMap::new();
     {
@@ -620,39 +705,31 @@ fn read_backup(db: &Connection) -> AppResult<Backup> {
         ))?;
         for row in query.query_map([], StoredWord::from_row)? {
             let word = row?;
-            let examples = examples(db, &word.id)?
-                .into_iter()
-                .map(|example| Example {
-                    id: None,
-                    ..example
-                })
-                .collect();
-            words.push(Entry {
-                word: word.word,
-                pos: word.pos,
-                ipa: word.ipa,
-                meaning: word.meaning,
-                keywords: Some(word.keywords),
-                note: Some(word.note),
-                lookup_count: Some(word.lookup_count),
-                suggestions_enabled: Some(word.suggestions_enabled),
-                suggestion_history: study::events(db, &word.id)?,
-                family_group: word
-                    .family_id
-                    .and_then(|family| labels.get(&family).cloned()),
-                audio_file: word.audio_file,
-                examples,
-            });
+            let family_group = word.family_id.as_ref().and_then(|family| labels.get(family).cloned());
+            words.push(backup_entry(db, &word, family_group, !dictionary_only)?);
         }
     }
     Ok(Backup {
         version: version(),
         exported_at: Some(OffsetDateTime::now_utc().format(&Rfc3339)?),
+        dictionary_only,
         words,
         family_aliases: aliases,
-        lists: lists::backup(db)?,
+        lists: if dictionary_only { Vec::new() } else { lists::backup(db)? },
         audio: BTreeMap::new(),
     })
+}
+
+pub(crate) fn import_colab_audio(
+    db: &mut Connection,
+    path: &Path,
+    cache: &crate::kokoro::Cache,
+) -> AppResult<usize> {
+    let mut source = archive::Source::zip(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let imported = archive::import_colab_audio(&tx, &mut source, cache)?;
+    tx.commit()?;
+    Ok(imported)
 }
 
 #[cfg(test)]

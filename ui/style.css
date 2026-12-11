@@ -153,6 +153,12 @@ h1, h2, h3 { margin: 0; }
 .entry-section h2 svg { width: 17px; height: 17px; }
 .definition p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.4rem; line-height: 1.5; color: var(--ink); }
 .definition .missing-definition { font-size: 1rem; color: var(--muted); }
+.definition .section-heading { margin-bottom: 12px; }
+.definition .section-heading h2 { margin: 0; }
+.entry-usages { display: grid; gap: 9px; margin: 0; padding-left: 1.4em; }
+.entry-usages:has(> li:only-child) { list-style: none; padding: 0; }
+.entry-usages li::marker { color: var(--muted); font-size: 0.9rem; }
+.definition .usage-context { color: var(--muted); font-size: 1rem; }
 .entry-keywords { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 9px; color: var(--muted); font-size: 0.933333rem; overflow-wrap: anywhere; }
 .entry-keywords span { min-width: 0; white-space: pre-wrap; }
 .examples { display: grid; gap: 6px; }
@@ -220,6 +226,7 @@ textarea { resize: vertical; }
 .chosen-link strong { margin-right: 6px; }
 .example-input { display: grid; grid-template-columns: 1fr 36px; gap: 6px; }
 .example-input > div { display: grid; gap: 5px; }
+.usage-input + .usage-input { border-top: 1px solid var(--line); padding-top: 8px; }
 .link-results { display: grid; }
 .link-results button { display: flex; align-items: center; gap: 8px; padding: 8px 5px; text-align: left; border: 0; border-top: 1px solid var(--line); background: var(--paper); }
 .link-results button:hover { background: var(--wash); }
@@ -339,6 +346,8 @@ textarea { resize: vertical; }
 
 .study-status { background: var(--wash); padding: 8px 10px; border-radius: 6px; }
 .batch-audio, .batch-progress { display: grid; gap: 8px; }
+.colab-steps { display: grid; gap: 12px; margin: 0; padding-inline-start: 1.5rem; }
+.colab-steps .import-pickers, .colab-steps button { margin-top: 6px; }
 .batch-audio .study-status p + p { margin-top: 6px; }
 .batch-progress progress { width: 100%; accent-color: var(--green); }
 .study-history { display: grid; gap: 5px; font-size: 0.866667rem; }

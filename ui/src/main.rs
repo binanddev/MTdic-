@@ -76,6 +76,7 @@ pub const POS: [&str; 9] = [
 enum Dialog {
     Add,
     Edit(Detail, bool),
+    AddUsage(Detail),
     Import,
     Delete(Word),
     Study,
@@ -210,7 +211,7 @@ fn word_table(props: &WordTableProps) -> Html {
                             }
                         </th>
                         <td>{display_field(&row.pos)}</td>
-                        <td>{display_field(&row.meaning)}</td>
+                        <td>{display_field(&row.meaning).replace("\n\n", " · ")}</td>
                         if props.show_count { <td class="lookup-total">{row.lookup_count.unwrap_or_default()}</td> }
                         <td class="table-action">
                             if let Some(save) = props.on_save.as_ref() {
@@ -497,10 +498,31 @@ fn app(props: &AppProps) -> Html {
         let notice = notice.clone();
         let page = page.clone();
         let (note_saves, note_generation) = (note_saves.clone(), note_generation.clone());
-        Callback::from(move |message| {
+        let (view, selected, query, history, return_list, show_results) = (
+            view.clone(), selected.clone(), query.clone(), history.clone(),
+            return_list.clone(), show_results.clone(),
+        );
+        let on_preferences = props.on_preferences.clone();
+        Callback::from(move |(message, full_backup): (String, bool)| {
             note_saves.invalidate_saved();
             note_generation.set(*note_generation + 1);
             page.set(0);
+            if full_backup {
+                view.set(View::Dictionary);
+                selected.set(None);
+                query.set(String::new());
+                history.set(Vec::new());
+                return_list.set(None);
+                show_results.set(false);
+                let on_preferences = on_preferences.clone();
+                let notice = notice.clone();
+                spawn_local(async move {
+                    match api::dictionary::<Preferences>("get_preferences", json!({})).await {
+                        Ok(prefs) => on_preferences.emit(prefs),
+                        Err(error) => notice.set(Some((error, true))),
+                    }
+                });
+            }
             revision.dispatch(());
             dialog.set(None);
             notice.set(Some((message, false)));
@@ -510,17 +532,20 @@ fn app(props: &AppProps) -> Html {
         let notice = notice.clone();
         let exporting = exporting.clone();
         let note_saves = note_saves.clone();
-        Callback::from(move |_| {
+        Callback::from(move |scope: &'static str| {
             let (notice, exporting, saves) =
                 (notice.clone(), exporting.clone(), note_saves.clone());
             exporting.set(true);
             spawn_local(async move {
                 let result: Result<Option<Exported>, String> = async {
-                    let Some(path) = api::choose("export").await? else {
+                    let kind = if scope == "full" { "export_full" } else { "export_dictionary" };
+                    let Some(path) = api::choose(kind).await? else {
                         return Ok(None);
                     };
-                    saves.flush_all().await?;
-                    api::dictionary("export", json!({ "path": path }))
+                    if scope == "full" {
+                        saves.flush_all().await?;
+                    }
+                    api::dictionary("export", json!({ "path": path, "scope": scope }))
                         .await
                         .map(Some)
                 }
@@ -528,7 +553,7 @@ fn app(props: &AppProps) -> Html {
                 match result {
                     Ok(Some(report)) => notice.set(Some((
                         trf(
-                            "Đã sao lưu {} mục từ và {} tệp MP3.",
+                            "Đã xuất {} mục từ và {} tệp MP3.",
                             &[&report.total.to_string(), &report.audio.to_string()],
                         ),
                         false,
@@ -608,7 +633,6 @@ fn app(props: &AppProps) -> Html {
             id,
             word,
             pos,
-            meaning,
             ..
         } = detail.entry.clone();
         let sound = play_sound.reform({
@@ -624,6 +648,11 @@ fn app(props: &AppProps) -> Html {
             let dialog = dialog.clone();
             let detail = detail.clone();
             Callback::from(move |_| dialog.set(Some(Dialog::Edit(detail.clone(), true))))
+        };
+        let add_usage = {
+            let dialog = dialog.clone();
+            let detail = detail.clone();
+            Callback::from(move |_| dialog.set(Some(Dialog::AddUsage(detail.clone()))))
         };
         let toggle_suggestions = {
             let (revision, note, busy) =
@@ -668,7 +697,9 @@ fn app(props: &AppProps) -> Html {
                     <div class="word-block">
                         <div class="headword">
                             <h1 lang="en">{word}</h1>
-                            if !pos.is_empty() { <span class="pos-pill" title={pos_label(&pos).to_owned()}>{pos}</span> }
+                            if !pos.is_empty() {
+                                <span class="pos-pill" title={pos.split([',', ';']).map(|part| pos_label(part.trim())).collect::<Vec<_>>().join(", ")}>{pos}</span>
+                            }
                         </div>
                         <div class="pronunciation">
                             if !detail.ipa.is_empty() { <span class="ipa">{detail.ipa}</span> }
@@ -690,8 +721,22 @@ fn app(props: &AppProps) -> Html {
                     </button>
                 </div>
                 <section class="entry-section definition">
-                    <h2>{tr("Nghĩa tiếng Việt")}</h2>
-                    if meaning.is_empty() { <p class="missing-definition">{tr("Chưa có nghĩa.")}</p> } else { <p>{meaning}</p> }
+                    <div class="section-heading">
+                        <h2>{tr("Nghĩa và cách dùng")}</h2>
+                        <button class="button secondary" onclick={add_usage}>{icon("plus")}{tr("Thêm cách dùng")}</button>
+                    </div>
+                    if detail.usages.is_empty() {
+                        <p class="missing-definition">{tr("Chưa có nghĩa.")}</p>
+                    } else {
+                        <ol class="entry-usages">
+                            {for detail.usages.into_iter().map(|usage| html! {
+                                <li>
+                                    if !usage.meaning.is_empty() { <p>{usage.meaning}</p> }
+                                    if !usage.context.is_empty() { <p class="usage-context">{usage.context}</p> }
+                                </li>
+                            })}
+                        </ol>
+                    }
                     if !detail.keywords.is_empty() {
                         <div class="entry-keywords"><strong>{tr("Từ khóa liên quan")}</strong><span>{detail.keywords}</span></div>
                     }
@@ -794,9 +839,13 @@ fn app(props: &AppProps) -> Html {
                                 <button onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::AudioBatch));
                                 }}}>{icon("audio")}{tr("Tạo âm thanh hàng loạt")}</button>
-                                <button disabled={*exporting} onclick={{let data_menu = data_menu.clone(); let export = export.clone(); move |event| {
-                                    data_menu.set(false); export.emit(event);
-                                }}}>{icon("download")}{tr("Sao lưu ZIP")}</button>
+                                {for [("dictionary", tr("Xuất từ điển")), ("full", tr("Xuất toàn bộ"))].into_iter().map(|(scope, label)| {
+                                    let (data_menu, export) = (data_menu.clone(), export.clone());
+                                    html! {<button disabled={*exporting} onclick={move |_| {
+                                        data_menu.set(false);
+                                        export.emit(scope);
+                                    }}>{icon("download")}{label}</button>}
+                                })}
                                 <button class="clear-action" onclick={{let (dialog, data_menu) = (dialog.clone(), data_menu.clone()); move |_| {
                                     data_menu.set(false); dialog.set(Some(Dialog::Clear));
                                 }}}>{icon("trash")}{tr("Xóa toàn bộ từ điển")}</button>
@@ -894,8 +943,9 @@ fn app(props: &AppProps) -> Html {
                 match &*dialog {
                     Some(Dialog::Add) => html!{<EditDialog on_close={close} on_saved={on_saved} />},
                     Some(Dialog::Edit(entry, focus_family)) => html!{<EditDialog detail={Some(entry.clone())} focus_family={*focus_family} on_close={close} on_saved={on_saved} />},
+                    Some(Dialog::AddUsage(entry)) => html!{<EditDialog detail={Some(entry.clone())} add_usage={true} on_close={close} on_saved={on_saved} />},
                     Some(Dialog::Study) => html!{<learning::StudyDialog on_close={close} on_open={on_study_open} on_changed={refresh}/>},
-                    Some(Dialog::AudioBatch) => html!{<audio_batch::BatchDialog on_close={close}/>},
+                    Some(Dialog::AudioBatch) => html!{<audio_batch::BatchDialog on_close={close} on_imported={refresh.clone()}/>},
                     Some(Dialog::Clear) => html!{<learning::ClearDialog on_close={close} on_cleared={on_cleared} saves={(*note_saves).clone()}/>},
                     Some(Dialog::SaveToList(word)) => html!{<word_lists::ListsView key={word.id.clone()}
                         word={Some(word.clone())} on_close={close}/>},

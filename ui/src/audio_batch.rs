@@ -12,6 +12,8 @@ use crate::{
     i18n::{tr, trf},
 };
 
+mod colab;
+
 const GIB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -71,16 +73,52 @@ pub struct Status {
 #[derive(Properties, PartialEq)]
 pub struct BatchDialogProps {
     pub on_close: Callback<()>,
+    pub on_imported: Callback<()>,
+}
+
+#[function_component(BatchDialog)]
+pub fn batch_dialog(props: &BatchDialogProps) -> Html {
+    let colab = use_state_eq(|| false);
+    let busy = use_state_eq(|| false);
+    html! {
+        <Modal title={tr("Tạo âm thanh hàng loạt")} on_close={props.on_close.clone()} busy={*busy}>
+            <div class="modal-body">
+                <div class="format-tabs" role="group" aria-label={tr("Nơi tạo âm thanh")}>
+                    {for [(false, tr("Trên máy này")), (true, "Google Colab")].into_iter().map(|(online, label)| {
+                        let selected = *colab == online;
+                        let colab = colab.clone();
+                        html! {
+                            <button type="button" disabled={*busy}
+                                aria-pressed={selected.to_string()} class={classes!(selected.then_some("selected"))}
+                                onclick={move |_| colab.set(online)}>{label}</button>
+                        }
+                    })}
+                </div>
+            </div>
+            if *colab {
+                <colab::ColabAudio busy={busy.clone()} on_imported={props.on_imported.clone()}
+                    on_close={props.on_close.clone()}/>
+            } else {
+                <LocalAudio busy={busy.clone()} on_close={props.on_close.clone()}/>
+            }
+        </Modal>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct LocalAudioProps {
+    on_close: Callback<()>,
+    busy: UseStateHandle<bool>,
 }
 
 fn gib(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / GIB as f64)
 }
 
-#[function_component(BatchDialog)]
-pub fn batch_dialog(props: &BatchDialogProps) -> Html {
+#[function_component(LocalAudio)]
+fn local_audio(props: &LocalAudioProps) -> Html {
     let status = use_state(|| None::<Status>);
-    let starting = use_state_eq(|| false);
+    let starting = props.busy.clone();
     let ram = use_state_eq(|| 4_u64);
     let device = use_state_eq(|| "auto".to_owned());
     let error = use_state(|| None::<String>);
@@ -96,7 +134,8 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
                     if first
                         && active.get()
                         && result.as_ref().is_ok_and(|status| {
-                            matches!(status.progress.stage, Stage::Idle | Stage::Ready)
+                            status.supported
+                                && matches!(status.progress.stage, Stage::Idle | Stage::Ready)
                         })
                     {
                         result = api::audio_batch(Some(json!({ "action": "scan" }))).await;
@@ -146,9 +185,7 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
     };
     if status.as_ref().is_some_and(|value| !value.supported) {
         return html! {
-            <Modal title={tr("Tạo âm thanh hàng loạt")} on_close={props.on_close.clone()}>
-                <div class="modal-body"><p>{tr(crate::resources::KOKORO_UNSUPPORTED)}</p></div>
-            </Modal>
+            <div class="modal-body"><p>{tr(crate::resources::KOKORO_UNSUPPORTED)}</p></div>
         };
     }
 
@@ -163,7 +200,7 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
     let start =
         submit(json!({ "action": "start", "options": { "ram_gib": *ram, "device": *device } }));
     html! {
-        <Modal title={tr("Tạo âm thanh hàng loạt")} on_close={props.on_close.clone()} busy={*starting}>
+        <>
             <div class="modal-body batch-audio">
                 <p>{tr("Kokoro tạo MP3 cho mục từ và câu ví dụ còn thiếu âm thanh. Cài Kokoro trong phần Tài nguyên trước khi bắt đầu.")}</p>
                 <div class="study-status">
@@ -262,6 +299,6 @@ pub fn batch_dialog(props: &BatchDialogProps) -> Html {
                 <button type="button" class="button primary" disabled={!ready || !installed || options_disabled || (*device == "gpu" && !gpu_installed)}
                     onclick={start}>{tr("Bắt đầu tạo MP3")}</button>
             </div>
-        </Modal>
+        </>
     }
 }

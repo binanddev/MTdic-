@@ -10,13 +10,15 @@ use std::{
     thread,
 };
 
-use rusqlite::functions::FunctionFlags;
+use rusqlite::{functions::FunctionFlags, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     dictionary::{self, AppResult},
     kokoro::{BatchSpeech, Cache, Device, GPU_UNAVAILABLE},
 };
+
+pub mod colab;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 pub const WORKER_FLAG: &str = "--kokoro-batch";
@@ -263,39 +265,19 @@ impl Job {
 fn scan(data: &Path) -> AppResult<Plan> {
     let db = dictionary::prepare(&data.join("dictionary.sqlite3"))?;
     db.execute_batch("PRAGMA temp_store = FILE;")?;
-    db.create_scalar_function(
-        "batch_trim",
-        1,
-        FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| Ok(ctx.get::<String>(0)?.trim().to_owned()),
-    )?;
     let cache = Cache::new(data);
     let mut queue = tempfile::tempfile_in(data)?;
     let (mut total, mut words, mut examples) = (0, 0, 0);
     {
         let mut snapshot = BufWriter::new(&mut queue);
-        let mut candidates = db.prepare(
-            "SELECT text, SUM(is_word), COUNT(*) - SUM(is_word) FROM (
-                SELECT batch_trim(word) AS text, 1 AS is_word FROM words
-                WHERE NOT EXISTS (SELECT 1 FROM audio_assets WHERE name = words.audio_file)
-                UNION ALL
-                SELECT batch_trim(sentence) AS text, 0 AS is_word FROM examples
-            ) AS items
-            WHERE text <> ''
-            AND NOT EXISTS (SELECT 1 FROM pronunciation_audio AS saved WHERE saved.text = items.text)
-            GROUP BY text",
-        )?;
-        let mut rows = candidates.query([])?;
-        while let Some(row) = rows.next()? {
-            let text: String = row.get(0)?;
-            if !cache.contains(&text)? {
-                serde_json::to_writer(&mut snapshot, &text)?;
-                snapshot.write_all(b"\n")?;
-                total += 1;
-                words += u64::try_from(row.get::<_, i64>(1)?)?;
-                examples += u64::try_from(row.get::<_, i64>(2)?)?;
-            }
-        }
+        visit_missing(&db, &cache, |text, word_count, example_count| {
+            serde_json::to_writer(&mut snapshot, text)?;
+            snapshot.write_all(b"\n")?;
+            total += 1;
+            words += word_count;
+            examples += example_count;
+            Ok(())
+        })?;
         snapshot.flush()?;
     }
     queue.rewind()?;
@@ -305,6 +287,40 @@ fn scan(data: &Path) -> AppResult<Plan> {
         words,
         examples,
     })
+}
+
+pub(crate) fn visit_missing(
+    db: &Connection,
+    cache: &Cache,
+    mut visit: impl FnMut(&str, u64, u64) -> AppResult<()>,
+) -> AppResult<()> {
+    db.create_scalar_function(
+        "batch_trim",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<String>(0)?.trim().to_owned()),
+    )?;
+    let mut candidates = db.prepare(
+            "SELECT text, SUM(is_word), COUNT(*) - SUM(is_word) FROM (
+                SELECT batch_trim(word) AS text, 1 AS is_word FROM words
+                WHERE NOT EXISTS (SELECT 1 FROM audio_assets WHERE name = words.audio_file)
+                UNION ALL
+                SELECT batch_trim(sentence) AS text, 0 AS is_word FROM examples
+            ) AS items
+            WHERE text <> ''
+            AND NOT EXISTS (SELECT 1 FROM pronunciation_audio AS saved WHERE saved.text = items.text)
+            GROUP BY text",
+    )?;
+    let mut rows = candidates.query([])?;
+    while let Some(row) = rows.next()? {
+        let text: String = row.get(0)?;
+        if !cache.contains(&text)? {
+            let word_count = u64::try_from(row.get::<_, i64>(1)?)?;
+            let example_count = u64::try_from(row.get::<_, i64>(2)?)?;
+            visit(&text, word_count, example_count)?;
+        }
+    }
+    Ok(())
 }
 
 fn memory_scope(options: Options) -> AppResult<PathBuf> {

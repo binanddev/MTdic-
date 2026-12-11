@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS words (
     pos TEXT NOT NULL COLLATE NOCASE,
     ipa TEXT NOT NULL,
     meaning TEXT NOT NULL,
+    usages TEXT NOT NULL DEFAULT '[]',
     keywords TEXT NOT NULL DEFAULT '',
     family_id TEXT,
     audio_file TEXT,

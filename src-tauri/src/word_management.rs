@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::dictionary::{
     example_key, examples, field, fold, get_word, insert_examples, insert_word, link_family, now,
-    AppResult, Entry, Example, StoredWord,
+    parts_of_speech, replace_meanings, AppResult, Entry, Example, StoredWord,
 };
 
 #[derive(Default, Deserialize)]
@@ -210,10 +210,12 @@ fn family_target(
     pos: Option<&str>,
 ) -> AppResult<String> {
     let mut statement = db.prepare_cached(
-        "SELECT id, family_id FROM words WHERE word = ? AND (? IS NULL OR pos = ?) ORDER BY id",
+        "SELECT id, family_id FROM words WHERE word = ? AND
+         (? IS NULL OR pos = ? OR has_pos(pos, coalesce(?, '')) OR
+           (SELECT count(*) FROM words WHERE word = ?1) = 1) ORDER BY id",
     )?;
     let candidates = statement
-        .query_map(params![name, pos, pos], |row| {
+        .query_map(params![name, pos, pos, pos], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -229,9 +231,10 @@ fn family_target(
             db,
             &Entry {
                 word: name.to_owned(),
-                pos: pos.unwrap_or_default().to_owned(),
+                pos: parts_of_speech(pos.unwrap_or_default()),
                 ipa: String::new(),
                 meaning: String::new(),
+                usages: Vec::new(),
                 keywords: None,
                 note: None,
                 lookup_count: None,
@@ -307,9 +310,30 @@ pub(crate) fn add_family(db: &Connection, id: &str, text: &str) -> AppResult<()>
 pub(crate) fn apply_changes(db: &Connection, args: SaveWord) -> AppResult<()> {
     let current = get_word(db, &args.id)?;
     let word = changed_field(current.word, args.word, "Từ vựng", 160, true)?;
-    let pos = changed_field(current.pos, args.pos, "Loại từ", 160, false)?;
+    let pos = field(
+        &parts_of_speech(&changed_field(
+            current.pos,
+            args.pos,
+            "Loại từ",
+            160,
+            false,
+        )?),
+        "Loại từ",
+        160,
+        false,
+    )?;
     let ipa = changed_field(current.ipa, args.ipa, "IPA", 160, false)?;
-    let meaning = changed_field(current.meaning, args.meaning, "Nghĩa", 3000, false)?;
+    let meaning = if args.meaning.is_some() {
+        let prior = current.meaning.clone();
+        let edited = changed_field(current.meaning, args.meaning, "Nghĩa", usize::MAX, false)?;
+        if edited == prior {
+            prior
+        } else {
+            replace_meanings(db, &args.id, &edited)?
+        }
+    } else {
+        current.meaning
+    };
     let keywords = changed_field(
         current.keywords,
         args.keywords,
@@ -324,7 +348,7 @@ pub(crate) fn apply_changes(db: &Connection, args: SaveWord) -> AppResult<()> {
         if error.sqlite_error().map(|code| code.extended_code)
             == Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
         {
-            return Err("Cặp từ vựng và loại từ này đã tồn tại.".into());
+            return Err("Mục từ này đã tồn tại. Hãy mở mục từ để thêm cách dùng.".into());
         }
         return Err(error.into());
     }

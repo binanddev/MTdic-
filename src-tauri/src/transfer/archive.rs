@@ -30,6 +30,15 @@ extract it and select dictionary.json under JSON or the audio folder under Audio
 To replace a recording, keep its filename or update the path in index.json.
 Import JSON first if you need to create entries.
 ";
+const DICTIONARY_GUIDE: &str = "MTdic — Từ điển / Dictionary
+
+dictionary.json — Từ, nghĩa, cách dùng, ví dụ và họ từ.
+                  Words, meanings, usages, examples and word families.
+audio/ — MP3 và danh mục âm thanh / MP3s and audio index.
+
+Nhập ZIP trong Dữ liệu → Nhập dữ liệu → ZIP.
+Import this archive under Data → Import data → ZIP.
+";
 
 const BAD_PATH: &str = "Đường dẫn MP3 trong danh mục âm thanh không hợp lệ.";
 const BAD_INDEX: &str = "Danh mục âm thanh không hợp lệ.";
@@ -71,7 +80,7 @@ impl Source {
         Ok(Self::Folder(path.canonicalize()?))
     }
 
-    fn bytes(&mut self, name: &str, limit: u64, too_large: &str) -> AppResult<Option<Vec<u8>>> {
+    pub(super) fn bytes(&mut self, name: &str, limit: u64, too_large: &str) -> AppResult<Option<Vec<u8>>> {
         let reader: Box<dyn Read + '_> = match self {
             Self::Zip(zip) => match zip.by_name(name) {
                 Ok(file) if file.is_file() && !file.is_symlink() => Box::new(file),
@@ -164,21 +173,23 @@ struct Matches {
 fn matching(
     db: &Connection,
     index: AudioIndex,
-    conflicts: &HashSet<(String, String)>,
+    conflicts: &HashSet<String>,
     mode: &Mode,
 ) -> AppResult<Matches> {
     let mut words = Vec::new();
+    let mut seen = HashSet::new();
     let mut find_word = db.prepare(
         "SELECT w.id, a.name IS NOT NULL FROM words w
-         LEFT JOIN audio_assets a ON w.audio_file = a.name WHERE w.word = ? AND w.pos = ?",
+         LEFT JOIN audio_assets a ON w.audio_file = a.name WHERE w.word = ?",
     )?;
     for clip in index.words {
-        let existed = conflicts.contains(&word_key(&clip.word, &clip.pos));
-        if existed && matches!(mode, Mode::Skip) {
+        let key = clip.word.to_ascii_lowercase();
+        let existed = conflicts.contains(&key);
+        if (existed && matches!(mode, Mode::Skip)) || !seen.insert(key) {
             continue;
         }
         let found = find_word
-            .query_row(params![clip.word, clip.pos], |row| {
+            .query_row([clip.word], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
             })
             .optional()?;
@@ -226,7 +237,7 @@ pub(super) fn count_matching(db: &Connection, source: &mut Source) -> AppResult<
 pub(super) fn import(
     db: &Connection,
     source: &mut Source,
-    conflicts: &HashSet<(String, String)>,
+    conflicts: &HashSet<String>,
     mode: &Mode,
 ) -> AppResult<Option<usize>> {
     let Some(index) = source.index()? else {
@@ -267,6 +278,40 @@ fn filename(text: &str, number: usize) -> String {
     format!("{number:04}-{label}.mp3")
 }
 
+pub(super) fn import_colab_audio(
+    db: &Connection,
+    source: &mut Source,
+    cache: &Cache,
+) -> AppResult<usize> {
+    let index = source
+        .index()?
+        .filter(|index| index.words.is_empty() && !index.pronunciation.is_empty())
+        .ok_or("ZIP không có danh mục âm thanh Google Colab hợp lệ.")?;
+    let mut clips = index
+        .pronunciation
+        .into_iter()
+        .map(|clip| (clip.text.trim().to_owned(), clip.file))
+        .collect::<HashMap<_, _>>();
+    let mut pending = Vec::new();
+    crate::audio_batch::visit_missing(db, cache, |text, _, _| {
+        if let Some(file) = clips.remove(text) {
+            pending.push((text.to_owned(), file));
+        }
+        Ok(())
+    })?;
+    let mut store = db.prepare(
+        "INSERT INTO pronunciation_audio(text, data) VALUES (?, ?)
+         ON CONFLICT(text) DO NOTHING",
+    )?;
+    let mut imported = 0;
+    for (text, file) in pending {
+        let bytes = source.mp3(&file)?;
+        validate_mp3(&file, &bytes)?;
+        imported += store.execute(params![text, bytes])?;
+    }
+    Ok(imported)
+}
+
 fn add_mp3(zip: &mut ZipWriter<&mut File>, name: &str, content: &mut impl Read) -> AppResult<()> {
     zip.start_file(format!("audio/{name}"), SimpleFileOptions::default())?;
     let copied = io::copy(&mut content.take(MAX_AUDIO as u64 + 1), zip)?;
@@ -276,6 +321,29 @@ fn add_mp3(zip: &mut ZipWriter<&mut File>, name: &str, content: &mut impl Read) 
     Ok(())
 }
 
+pub(super) fn write_zip<T>(
+    destination: &Path,
+    overwrite: bool,
+    write: impl FnOnce(&mut ZipWriter<&mut File>) -> AppResult<T>,
+) -> AppResult<T> {
+    let parent = destination
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut zip = ZipWriter::new(temp.as_file_mut());
+    let result = write(&mut zip)?;
+    zip.finish()?;
+    temp.as_file().sync_all()?;
+    if overwrite {
+        temp.persist(destination)?;
+    } else {
+        temp.persist_noclobber(destination)?;
+        File::open(parent)?.sync_all()?;
+    }
+    Ok(result)
+}
+
 pub(super) fn write(
     destination: &Path,
     db: &Connection,
@@ -283,12 +351,15 @@ pub(super) fn write(
     backup: &mut Backup,
     overwrite: bool,
 ) -> AppResult<usize> {
-    let parent = destination
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    let mut zip = ZipWriter::new(temp.as_file_mut());
+    write_zip(destination, overwrite, |zip| write_dictionary(zip, db, data, backup))
+}
+
+fn write_dictionary(
+    zip: &mut ZipWriter<&mut File>,
+    db: &Connection,
+    data: &Path,
+    backup: &mut Backup,
+) -> AppResult<usize> {
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut index = AudioIndex::default();
     let mut attached: HashMap<String, String> = HashMap::new();
@@ -299,7 +370,11 @@ pub(super) fn write(
     let mut files = 0;
 
     zip.start_file("README.txt", options)?;
-    zip.write_all(GUIDE.as_bytes())?;
+    zip.write_all(if backup.dictionary_only {
+        DICTIONARY_GUIDE.as_bytes()
+    } else {
+        GUIDE.as_bytes()
+    })?;
     zip.add_directory("audio/words/", SimpleFileOptions::default())?;
     zip.add_directory("audio/examples/", SimpleFileOptions::default())?;
     for entry in &mut backup.words {
@@ -313,7 +388,7 @@ pub(super) fn write(
             {
                 files += 1;
                 let path = format!("words/{}", filename(&entry.word, files));
-                add_mp3(&mut zip, &path, &mut bytes.as_slice())?;
+                add_mp3(zip, &path, &mut bytes.as_slice())?;
                 attached.insert(original.clone(), path.clone());
                 Some(path)
             } else {
@@ -326,6 +401,8 @@ pub(super) fn write(
                     pos: entry.pos.clone(),
                     file,
                 });
+            } else if backup.dictionary_only {
+                entry.audio_file = None;
             }
         }
 
@@ -344,9 +421,9 @@ pub(super) fn write(
                 .query_row([text], |row| row.get::<_, Vec<u8>>(0))
                 .optional()?
             {
-                add_mp3(&mut zip, &file, &mut bytes.as_slice())?;
+                add_mp3(zip, &file, &mut bytes.as_slice())?;
             } else if let Some(mut cached) = cache.open(text)? {
-                add_mp3(&mut zip, &file, &mut cached)?;
+                add_mp3(zip, &file, &mut cached)?;
             } else {
                 continue;
             }
@@ -358,18 +435,10 @@ pub(super) fn write(
         }
     }
     zip.start_file(DICTIONARY, options)?;
-    serde_json::to_writer_pretty(&mut zip, backup)?;
+    serde_json::to_writer_pretty(&mut *zip, backup)?;
     zip.write_all(b"\n")?;
     zip.start_file("audio/index.json", options)?;
-    serde_json::to_writer_pretty(&mut zip, &index)?;
+    serde_json::to_writer_pretty(&mut *zip, &index)?;
     zip.write_all(b"\n")?;
-    zip.finish()?;
-    temp.as_file().sync_all()?;
-    if overwrite {
-        temp.persist(destination)?;
-    } else {
-        temp.persist_noclobber(destination)?;
-        File::open(parent)?.sync_all()?;
-    }
     Ok(files)
 }

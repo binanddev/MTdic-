@@ -263,11 +263,10 @@ pub fn restore(db: &Connection, lists: &[BackupList]) -> AppResult<()> {
         };
         for key in &list.words {
             let word = field(&key.word, "Mặt chữ", 160, true)?;
-            let pos = field(&key.pos, "Loại từ", 160, false)?;
             db.execute(
                 "INSERT OR IGNORE INTO word_list_items(list_id,word_id,added_at)
-                 SELECT ?1,id,?2 FROM words WHERE word=?3 AND pos=?4",
-                params![list_id, now(), word, pos],
+                 SELECT ?1,id,?2 FROM words WHERE word=?3",
+                params![list_id, now(), word],
             )?;
         }
     }

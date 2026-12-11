@@ -24,7 +24,7 @@ pub struct Preference {
     pub enabled: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Event {
     batch_id: String,
     suggested_at: i64,
@@ -75,6 +75,35 @@ fn rich_note(note: &str) -> Option<RichNote> {
 
 pub fn note_text(note: &str) -> String {
     rich_note(note).map_or_else(|| note.to_owned(), |note| note.text)
+}
+
+pub(crate) fn merge_notes(first: &str, second: &str) -> String {
+    if second.is_empty() || first == second {
+        return first.to_owned();
+    }
+    if first.is_empty() {
+        return second.to_owned();
+    }
+    let to_rich = |text: &str| {
+        rich_note(text).unwrap_or_else(|| RichNote {
+            html: format!(
+                "<pre>{}</pre>",
+                text.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            ),
+            text: text.to_owned(),
+        })
+    };
+    let first = to_rich(first);
+    let second = to_rich(second);
+    format!(
+        "{RICH_NOTE_PREFIX}{}",
+        json!({
+            "html": format!("{}<hr>{}", first.html, second.html),
+            "text": format!("{}\n\n{}", first.text, second.text),
+        })
+    )
 }
 
 pub fn validate_note(note: &str) -> AppResult<String> {

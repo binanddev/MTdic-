@@ -11,6 +11,12 @@ use uuid::Uuid;
 
 use crate::{kokoro, lists, study, transfer};
 
+mod usage;
+pub use usage::Usage;
+pub(crate) use usage::{
+    merge_entries, parts_of_speech, replace_meanings, set_usages, usage_meaning, usages,
+};
+
 pub type AppResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const WORD_COLUMNS: &str = "id, word, pos, ipa, meaning, family_id, audio_file, keywords, note, lookup_count, suggestions_enabled";
 const PAGE_SIZE: usize = 60;
@@ -23,7 +29,7 @@ pub struct Example {
     pub translation: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Entry {
     pub word: String,
     #[serde(default)]
@@ -32,6 +38,8 @@ pub struct Entry {
     pub ipa: String,
     #[serde(default)]
     pub meaning: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usages: Vec<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keywords: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +123,7 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
         pos,
         ipa,
         meaning,
+        usages,
         keywords,
         note,
         lookup_count,
@@ -176,11 +185,13 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
     {
         return Err("audio_file phải là tên một file .mp3.".into());
     }
+    let usages = usage::validate_usages(usages, &meaning)?;
     Ok(Entry {
         word: field(&word, "Từ vựng", 160, true)?,
-        pos: field(&pos, "Loại từ", 160, false)?,
+        pos: field(&parts_of_speech(&pos), "Loại từ", 160, false)?,
         ipa: field(&ipa, "IPA", 160, false)?,
-        meaning: field(&meaning, "Nghĩa", 3000, false)?,
+        meaning: usage_meaning(&usages),
+        usages,
         keywords: keywords
             .map(|value| field(&value, "Từ khóa liên quan", 1000, false))
             .transpose()?,
@@ -211,7 +222,7 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "foreign_keys", true)?;
     register_search(&db)?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 5 {
+    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 6 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
@@ -231,7 +242,9 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
             tx.execute_batch(
                 "CREATE TABLE pronunciation_audio (text TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL);",
             )?;
-            tx.pragma_update(None, "user_version", 5)?;
+        }
+        if (1..6).contains(&version) {
+            tx.execute_batch("ALTER TABLE words ADD COLUMN usages TEXT NOT NULL DEFAULT '[]';")?;
         }
         if version == 0 {
             for entry in transfer::parse_text(include_str!("starter.txt"))? {
@@ -239,6 +252,10 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
                 let family = group(&tx, entry.family_group.as_deref())?;
                 insert_word(&tx, &entry, family.as_deref(), None)?;
             }
+        }
+        if version < 6 {
+            usage::consolidate_headwords(&tx)?;
+            tx.pragma_update(None, "user_version", 6)?;
         }
         tx.commit()?;
     }
@@ -319,6 +336,7 @@ pub fn insert_word(
             entry.keywords.as_deref().unwrap_or(""), entry.note.as_deref().unwrap_or(""),
             entry.lookup_count.unwrap_or(0), entry.suggestions_enabled.unwrap_or(true)],
     )?;
+    set_usages(db, &word_id, &entry.usages)?;
     insert_examples(db, &word_id, &entry.examples)?;
     Ok(word_id)
 }
@@ -326,8 +344,8 @@ pub fn insert_word(
 pub fn existing(db: &Connection, entry: &Entry) -> AppResult<Option<StoredWord>> {
     Ok(db
         .query_row(
-            &format!("SELECT {WORD_COLUMNS} FROM words WHERE word = ? AND pos = ?"),
-            params![entry.word, entry.pos],
+            &format!("SELECT {WORD_COLUMNS} FROM words WHERE word = ?"),
+            [&entry.word],
             StoredWord::from_row,
         )
         .optional()?)
@@ -527,6 +545,13 @@ pub(crate) fn register_search(db: &Connection) -> AppResult<()> {
     db.create_scalar_function("note_text", 1, flags, |ctx| {
         Ok(study::note_text(ctx.get_raw(0).as_str()?))
     })?;
+    db.create_scalar_function("has_pos", 2, flags, |ctx| {
+        let pos = ctx.get_raw(0).as_str()?;
+        let expected = ctx.get_raw(1).as_str()?;
+        Ok(pos
+            .split([',', ';'])
+            .any(|part| part.trim().eq_ignore_ascii_case(expected)))
+    })?;
     Ok(())
 }
 
@@ -547,7 +572,9 @@ fn search(db: &Connection, args: Search) -> AppResult<Value> {
                     CASE WHEN :scope IN ('all', 'word') THEN CASE match_quality(word, :query)
                         WHEN 3 THEN 100 WHEN 2 THEN 80 WHEN 1 THEN 68 ELSE 0 END ELSE 0 END,
                     CASE WHEN :scope IN ('all', 'meaning') THEN CASE max(
-                        match_quality(meaning, :query), match_quality(keywords, :query))
+                        match_quality(meaning, :query), match_quality(keywords, :query),
+                        coalesce((SELECT max(match_quality(coalesce(json_extract(u.value, '$.context'), ''), :query))
+                                  FROM json_each(w.usages) u), 0))
                         WHEN 3 THEN 78 WHEN 2 THEN 74 WHEN 1 THEN 62 ELSE 0 END ELSE 0 END,
                     CASE WHEN :scope IN ('all', 'details') AND
                         max(match_quality(pos, :query), match_quality(ipa, :query)) > 0 THEN 58 ELSE 0 END,
@@ -560,7 +587,7 @@ fn search(db: &Connection, args: Search) -> AppResult<Value> {
                         match_quality(word || ' ' || meaning || ' ' || keywords || ' ' || pos || ' ' || ipa, :query) > 0
                         THEN 60 ELSE 0 END
                 ) END AS score
-            FROM words AS w WHERE id != :exclude AND (:pos = '' OR pos = :pos)
+            FROM words AS w WHERE id != :exclude AND (:pos = '' OR has_pos(pos, :pos))
         ), anchors AS MATERIALIZED (
             SELECT family_id, meaning || ';' || keywords AS gloss FROM candidates
             WHERE :related AND score >= 68 ORDER BY score DESC, id LIMIT 12
@@ -609,19 +636,19 @@ fn detail(db: &Connection, args: Select) -> AppResult<Value> {
     let family = statement
         .query_map(params![word.family_id, word.id], Summary::from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let has_audio = db
-        .query_row(
-            "SELECT 1 FROM audio_assets WHERE name = ?",
-            [&word.audio_file],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
+    let has_audio: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM audio_assets WHERE name = ?)
+             OR EXISTS(SELECT 1 FROM pronunciation_audio WHERE text = ?)",
+        params![word.audio_file, word.word.trim()],
+        |row| row.get(0),
+    )?;
     let examples = examples(db, &word.id)?;
+    let usages = usages(db, &word.id)?;
     let mut result = serde_json::to_value(word)?;
     result["has_audio"] = json!(has_audio);
     result["family"] = json!(family);
     result["examples"] = json!(examples);
+    result["usages"] = json!(usages);
     Ok(result)
 }
 
@@ -641,7 +668,7 @@ fn save(db: &mut Connection, args: Save) -> AppResult<Value> {
     let current = args.id.as_deref().map(|id| get_word(&tx, id)).transpose()?;
     if let Some(duplicate) = existing(&tx, &entry)? {
         if args.id.as_deref() != Some(duplicate.id.as_str()) {
-            return Err("Cặp từ vựng và loại từ này đã tồn tại.".into());
+            return Err("Mục từ này đã tồn tại. Hãy mở mục từ để thêm cách dùng.".into());
         }
     }
     let family = match args.link_id {
@@ -653,6 +680,7 @@ fn save(db: &mut Connection, args: Save) -> AppResult<Value> {
             "UPDATE words SET word = ?, pos = ?, ipa = ?, meaning = ?, family_id = ?, updated_at = ?, keywords = COALESCE(?, keywords) WHERE id = ?",
             params![entry.word, entry.pos, entry.ipa, entry.meaning, family, now(), entry.keywords, word.id],
         )?;
+        set_usages(&tx, &word.id, &entry.usages)?;
         tx.execute("DELETE FROM examples WHERE word_id = ?", [&word.id])?;
         insert_examples(&tx, &word.id, &entry.examples)?;
         word.id
@@ -662,12 +690,17 @@ fn save(db: &mut Connection, args: Save) -> AppResult<Value> {
     for relative in family_entries {
         let current = get_word(&tx, &id)?;
         let target_id = match existing(&tx, &relative)? {
-            Some(target) => target.id,
+            Some(target) => {
+                if current.id == target.id {
+                    return Err(
+                        "Mục từ chính không thể xuất hiện trong gia đình của chính nó.".into(),
+                    );
+                }
+                usage::add_entry_usages(&tx, &target, relative)?;
+                target.id
+            }
             None => insert_word(&tx, &relative, current.family_id.as_deref(), None)?,
         };
-        if current.id == target_id {
-            return Err("Mục từ chính không thể xuất hiện trong gia đình của chính nó.".into());
-        }
         let family = link_family(&tx, Some(&current), &target_id)?;
         tx.execute(
             "UPDATE words SET family_id = ?, updated_at = ? WHERE id = ?",

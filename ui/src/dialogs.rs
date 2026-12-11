@@ -9,7 +9,7 @@ use web_sys::{HtmlDialogElement, HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::{
-    api::{self, Counts, Detail, Example, Id, Preview, SearchResults, Word},
+    api::{self, Counts, Detail, Example, Id, Preview, SearchResults, Usage, Word},
     icon,
     note_saves::NoteSaves,
     pos_label, POS,
@@ -68,6 +68,8 @@ pub struct EditProps {
     pub detail: Option<Detail>,
     #[prop_or_default]
     pub focus_family: bool,
+    #[prop_or_default]
+    pub add_usage: bool,
     pub on_close: Callback<()>,
     pub on_saved: Callback<String>,
 }
@@ -103,13 +105,31 @@ pub fn edit_dialog(props: &EditProps) -> Html {
             .map(|detail| detail.ipa.clone())
             .unwrap_or_default()
     });
-    let meaning = use_state(|| {
-        props
+    let usages = use_state(|| {
+        let mut values = props
             .detail
             .as_ref()
-            .map(|detail| detail.entry.meaning.clone())
-            .unwrap_or_default()
+            .map(|detail| detail.usages.clone())
+            .unwrap_or_default();
+        if values.is_empty() || props.add_usage {
+            values.push(Usage::default());
+        }
+        values
     });
+    let usage_target = use_node_ref();
+    let usage_focus = use_state(|| u64::from(props.add_usage));
+    {
+        let usage_target = usage_target.clone();
+        use_effect_with(*usage_focus, move |focus| {
+            let timer = (*focus != 0).then(|| Timeout::new(0, move || {
+                if let Some(field) = usage_target.cast::<HtmlTextAreaElement>() {
+                    let _ = field.focus();
+                    field.scroll_into_view();
+                }
+            }));
+            move || drop(timer)
+        });
+    }
     let examples = use_state(|| {
         props
             .detail
@@ -188,11 +208,11 @@ pub fn edit_dialog(props: &EditProps) -> Html {
     }
 
     let submit = {
-        let (word, pos, ipa, meaning, examples, link, error, busy) = (
+        let (word, pos, ipa, usages, examples, link, error, busy) = (
             word.clone(),
             pos.clone(),
             ipa.clone(),
-            meaning.clone(),
+            usages.clone(),
             examples.clone(),
             link.clone(),
             error.clone(),
@@ -210,7 +230,7 @@ pub fn edit_dialog(props: &EditProps) -> Html {
             error.set(None);
             let args = json!({ "id": id, "link_id": link.as_ref().map(|word| &word.id),
                 "family_entries": *family_entries,
-                "word": { "word": *word, "pos": *pos, "ipa": *ipa, "meaning": *meaning, "keywords": *keywords, "examples": *examples } });
+                "word": { "word": *word, "pos": *pos, "ipa": *ipa, "usages": *usages, "keywords": *keywords, "examples": *examples } });
             let (saved, error, busy) = (saved.clone(), error.clone(), busy.clone());
             spawn_local(async move {
                 match api::dictionary::<Id>("save", args).await {
@@ -221,6 +241,15 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                     }
                 }
             });
+        })
+    };
+    let append_usage = {
+        let (usages, usage_focus) = (usages.clone(), usage_focus.clone());
+        Callback::from(move |_| {
+            let mut updated = (*usages).clone();
+            updated.push(Usage::default());
+            usages.set(updated);
+            usage_focus.set(usage_focus.wrapping_add(1));
         })
     };
     let add_example = {
@@ -252,18 +281,46 @@ pub fn edit_dialog(props: &EditProps) -> Html {
                                 <input type="text" lang="en" required=true maxlength="160" value={(*word).clone()} oninput={set_input(&word)} placeholder="proven" />
                             </label>
                             <label>{tr("Loại từ")}
-                                <input type="text" list="pos-options" maxlength="160" value={(*pos).clone()} oninput={set_input(&pos)} placeholder="adj" />
+                                <input type="text" list="pos-options" maxlength="160" value={(*pos).clone()} oninput={set_input(&pos)} placeholder="n, v, adj" aria-describedby="grouped-pos-hint" />
                                 <datalist id="pos-options">
                                     {for POS.iter().map(|code| html!{<option value={*code}>{pos_label(code)}</option>})}
                                 </datalist>
+                                <span class="hint" id="grouped-pos-hint">{tr("Cách nhau bằng dấu phẩy.")}</span>
                             </label>
                             <label>{"IPA"}
                                 <input type="text" maxlength="160" value={(*ipa).clone()} oninput={set_input(&ipa)} placeholder="/ˈpruː.vən/" />
                             </label>
                         </div>
-                        <label>{tr("Nghĩa tiếng Việt")}
-                            <textarea rows="2" maxlength="3000" value={(*meaning).clone()} oninput={set_area(&meaning)} />
-                        </label>
+                        <section class="dialog-section">
+                            <div class="section-heading">
+                                <h3>{tr("Nghĩa và cách dùng")}</h3>
+                                <button type="button" class="button secondary" onclick={append_usage}>{icon("plus")}{tr("Thêm cách dùng")}</button>
+                            </div>
+                            {for usages.iter().enumerate().map(|(index, usage)| {
+                                let meaning = edit_usage(&usages, index, |usage| &mut usage.meaning);
+                                let context = edit_usage(&usages, index, |usage| &mut usage.context);
+                                let target = if index + 1 == usages.len() { usage_target.clone() } else { NodeRef::default() };
+                                let remove = {
+                                    let usages = usages.clone();
+                                    move |_| {
+                                        let mut values = (*usages).clone();
+                                        values.remove(index);
+                                        usages.set(values);
+                                    }
+                                };
+                                html! { <div class="example-input usage-input">
+                                    <div>
+                                        <label>{tr("Nghĩa tiếng Việt")}
+                                            <textarea ref={target} rows="2" maxlength="3000" value={usage.meaning.clone()} oninput={meaning} />
+                                        </label>
+                                        <label>{tr("Cách dùng")}
+                                            <textarea rows="2" maxlength="3000" value={usage.context.clone()} oninput={context} />
+                                        </label>
+                                    </div>
+                                    <button type="button" class="icon-button delete" title={tr("Bỏ cách dùng")} aria-label={tr("Bỏ cách dùng")} onclick={remove}>{icon("trash")}</button>
+                                </div> }
+                            })}
+                        </section>
                         <label>{tr("Từ khóa liên quan")}
                             <textarea rows="2" maxlength="1000" placeholder={tr("Từ khóa, cụm từ hoặc đoạn ngắn bằng tiếng Anh và tiếng Việt")} value={(*keywords).clone()} oninput={set_area(&keywords)} />
                         </label>
@@ -379,6 +436,19 @@ fn set_area(value: &UseStateHandle<String>) -> Callback<InputEvent> {
     })
 }
 
+fn edit_usage(
+    usages: &UseStateHandle<Vec<Usage>>,
+    index: usize,
+    field: fn(&mut Usage) -> &mut String,
+) -> Callback<InputEvent> {
+    let usages = usages.clone();
+    Callback::from(move |event: InputEvent| {
+        let mut values = (*usages).clone();
+        *field(&mut values[index]) = event.target_unchecked_into::<HtmlTextAreaElement>().value();
+        usages.set(values);
+    })
+}
+
 fn edit_family(
     entries: &UseStateHandle<Vec<FamilyDraft>>,
     index: usize,
@@ -414,7 +484,7 @@ fn edit_example(
 pub struct ImportProps {
     pub saves: NoteSaves,
     pub on_close: Callback<()>,
-    pub on_imported: Callback<String>,
+    pub on_imported: Callback<(String, bool)>,
 }
 
 const TEXT_IMPORT_SAMPLE: &str = "prove | v | /pruːv/ | chứng minh | prove-family | xác minh
@@ -518,6 +588,7 @@ pub fn import_dialog(props: &ImportProps) -> Html {
     let audio = use_state(|| None::<String>);
     let preview = use_state(|| None::<Preview>);
     let mode = use_state(|| "skip");
+    let replace_all = use_state(|| false);
     let error = use_state(|| None::<String>);
     let busy = use_state(|| false);
 
@@ -557,11 +628,13 @@ pub fn import_dialog(props: &ImportProps) -> Html {
     let has_input = path.is_some()
         || (audio_only && audio.is_some())
         || (text_input && !content.trim().is_empty());
+    let full_backup = preview.as_ref().is_some_and(|report| report.full_backup);
     let run = {
         let (mode, preview, busy, error) =
             (mode.clone(), preview.clone(), busy.clone(), error.clone());
         let done = props.on_imported.clone();
         let saves = props.saves.clone();
+        let replace_all = replace_all.clone();
         let args =
             json!({"format": *format, "content": *content, "path": *path, "audio_dir": *audio});
         Callback::from(move |_| {
@@ -572,6 +645,10 @@ pub fn import_dialog(props: &ImportProps) -> Html {
             let saves = saves.clone();
             let mut request: Value = args.clone();
             request["mode"] = json!(*mode);
+            request["replace_all"] = json!(full_backup && *replace_all);
+            if preview.is_none() {
+                replace_all.set(false);
+            }
             spawn_local(async move {
                 if preview.is_some() {
                     let result = async {
@@ -593,11 +670,13 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                                 .filter(|(count, _)| *count > 0)
                                 .map(|(count, label)| format!("{count} {label}"))
                                 .collect();
-                            done.emit(if summary.is_empty() {
+                            done.emit((if full_backup {
+                                tr("Đã khôi phục toàn bộ dữ liệu và cài đặt.").to_owned()
+                            } else if summary.is_empty() {
                                 tr("Đã nhập dữ liệu.").to_owned()
                             } else {
                                 trf("Đã nhập · {}.", &[&summary.join(", ")])
-                            });
+                            }, full_backup));
                         }
                         Err(message) => error.set(Some(message)),
                     }
@@ -636,7 +715,7 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                     }
                     <p class="hint">{match *format {
                         "text" => tr("Mỗi mục một dòng theo thứ tự từ | loại từ | IPA | nghĩa | nhóm | từ khóa. Chỉ mặt chữ là bắt buộc, dòng ví dụ bắt đầu bằng >."),
-                        "zip" => tr("Chọn bản sao lưu ZIP của MTdic để nhập từ điển và âm thanh đã lưu."),
+                        "zip" => tr("Chọn ZIP của MTdic để nhập từ điển hoặc khôi phục bản sao lưu toàn bộ."),
                         "audio" => tr("Chọn thư mục audio đã giải nén, hoặc dùng MP3 đặt tên theo từ-loại_từ.mp3 hay từ.mp3 để cập nhật mục từ có sẵn."),
                         _ => tr("Dán JSON theo định dạng MTdic hoặc chọn một tệp JSON."),
                     }}</p>
@@ -665,6 +744,20 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                                 } else {
                                     trf("{} mục từ hoặc câu ví dụ sẽ được cập nhật âm thanh.", &[&report.audio.to_string()])
                                 }}</p>
+                            } else if report.full_backup {
+                                <p>{trf("Bản sao lưu toàn bộ · {} mục từ · {} tệp MP3", &[&report.total.to_string(), &report.audio.to_string()])}</p>
+                                <fieldset class="conflict-options">
+                                    <label>
+                                        <input type="checkbox" checked={*replace_all} onchange={{
+                                            let replace_all = replace_all.clone();
+                                            move |_| replace_all.set(!*replace_all)
+                                        }}/>
+                                        <span>
+                                            <strong>{tr("Thay thế toàn bộ dữ liệu hiện tại")}</strong>
+                                            <small>{tr("Khôi phục từ điển, ghi chú, danh sách, lịch sử học và cài đặt từ bản sao lưu.")}</small>
+                                        </span>
+                                    </label>
+                                </fieldset>
                             } else {
                                 <p>{trf("{} mục từ · {} mới · {} đã tồn tại", &[&report.total.to_string(), &report.added.to_string(), &report.existing.to_string()])}</p>
                             }
@@ -677,8 +770,8 @@ pub fn import_dialog(props: &ImportProps) -> Html {
                                         ("skip", tr("Bỏ qua"), tr("Giữ nguyên mục từ.")),
                                         ("overwrite", tr("Ghi đè"), if archive {
                                             tr("Cập nhật nội dung, nhóm từ và MP3 đính kèm theo bản sao lưu.")
-                                        } else { tr("Thay IPA, nghĩa, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại.") }),
-                                        ("merge", tr("Gộp"), tr("Thêm ví dụ mới và gán nhóm cho từ chưa có nhóm.")),
+                                        } else { tr("Thay loại từ, IPA, nghĩa, cách dùng, ví dụ và từ khóa có trong tệp. Giữ nhóm hiện tại.") }),
+                                        ("merge", tr("Gộp"), tr("Thêm loại từ, cách dùng và ví dụ mới. Gán nhóm cho từ chưa có nhóm.")),
                                     ].into_iter().map(|(key, title, explanation)| {
                                         let change = { let mode = mode.clone(); move |_| mode.set(key) };
                                         html! {<label><input type="radio" name="conflict" value={key} checked={*mode == key} onchange={change}/>
@@ -694,8 +787,10 @@ pub fn import_dialog(props: &ImportProps) -> Html {
             <div class="modal-actions">
                 <button class="button secondary" disabled={*busy} onclick={props.on_close.reform(|_| ())}>{tr("Hủy")}</button>
                 <button class="button primary" disabled={*busy || !has_input
+                    || (full_backup && !*replace_all)
                     || (audio_only && preview.as_ref().is_some_and(|report| report.audio == 0))} onclick={run}>
                     {if *busy { tr("Đang xử lý…") } else if preview.is_none() { tr("Xem trước") }
+                    else if full_backup { tr("Khôi phục toàn bộ") }
                     else if audio_only { tr("Nhập âm thanh") } else { tr("Nhập dữ liệu") }}
                 </button>
             </div>

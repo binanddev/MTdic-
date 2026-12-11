@@ -42,6 +42,12 @@ pub async fn audio_batch(request: Option<Value>) -> Result<crate::audio_batch::S
         .map_err(crate::i18n::error)
 }
 
+pub async fn audio_colab(action: &str, path: String) -> Result<usize, String> {
+    invoke("audio_colab", json!({ "action": action, "path": path }))
+        .await
+        .map_err(crate::i18n::error)
+}
+
 pub async fn kokoro_resources(
     action: Option<&str>,
     local: Option<String>,
@@ -80,6 +86,14 @@ pub struct Example {
     pub translation: Option<String>,
 }
 
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
+pub struct Usage {
+    #[serde(default)]
+    pub meaning: String,
+    #[serde(default)]
+    pub context: String,
+}
+
 #[derive(Clone, Deserialize, PartialEq)]
 pub struct Detail {
     #[serde(flatten)]
@@ -87,6 +101,8 @@ pub struct Detail {
     pub ipa: String,
     pub keywords: String,
     pub examples: Vec<Example>,
+    #[serde(default)]
+    pub usages: Vec<Usage>,
     pub family: Vec<Word>,
     pub has_audio: bool,
     pub note: String,
@@ -149,6 +165,8 @@ pub struct Preview {
     pub conflicts: Vec<Conflict>,
     #[serde(default)]
     pub audio: usize,
+    #[serde(default)]
+    pub full_backup: bool,
 }
 
 #[derive(Deserialize)]
