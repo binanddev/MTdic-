@@ -1,0 +1,51 @@
+MTdic — Nhật ký thay đổi
+
+MTdic v0.6.0
+Ghi nhận ngày 13/12/2026
+
+ĐIỂM MỚI
+
+- Mục từ. Gộp nghĩa tiếng Việt và cách dùng vào cùng một ô. Mỗi mục từ có thể
+  có nhiều nhóm cách dùng, mỗi nhóm có thể chứa nhiều câu ví dụ. Màn hình chi
+  tiết hiển thị câu tiếng Anh, bản dịch và nút phát âm ngay dưới nhóm tương ứng.
+- Ghi chú. Mở rộng khung ghi chú trên cửa sổ lớn và thêm nút để ghi chú chiếm
+  toàn bộ chiều ngang vùng làm việc. Tiêu đề H1, H2 và H3 có thể thu gọn nội
+  dung bên dưới. MTdic nhớ trạng thái thu gọn khi mở lại mục từ và vẫn tìm
+  kiếm được nội dung đã thu gọn.
+- Sổ từ. Thay Danh sách từ bằng Sổ từ, có buổi học theo ngày và sổ theo chủ
+  đề. Có thể lưu từ khi đang tra hoặc tìm và thêm trực tiếp từ trong sổ.
+  Mỗi từ có ghi chú học tập riêng trong từng sổ, bên cạnh nghĩa, phát âm và
+  ví dụ từ điển. Khi ôn, bạn có thể lọc Cần ôn hoặc Đã ôn và đọc lần lượt bằng
+  Từ trước và Từ tiếp theo. Tiến độ tính theo số từ thực tế, không có định
+  mức số từ cho mỗi buổi.
+
+DỮ LIỆU VÀ SAO LƯU
+
+- Khi cập nhật, danh sách cũ xuất hiện dưới Sổ theo chủ đề. Các từ đã lưu
+  trong danh sách được giữ lại.
+- Với mục từ cũ chỉ có một nhóm cách dùng, MTdic tự gắn các ví dụ cũ vào
+  nhóm đó. Nếu có nhiều nhóm, các ví dụ được giữ trong mục Ví dụ chưa gắn
+  cách dùng để người dùng chọn nhóm.
+- Bản sao lưu toàn bộ lưu liên kết giữa ví dụ và cách dùng, ghi chú học
+  tập và tiến độ ôn. Bản mới tiếp tục đọc JSON cũ và ZIP sao lưu toàn bộ
+  phiên bản 1 và 2.
+
+KIỂM TRA
+
+- Đã kiểm tra giao diện trên cửa sổ rộng và hẹp với dữ liệu mẫu, gồm thêm
+  và gán ví dụ, thu gọn tiêu đề lồng nhau, thêm từ vào sổ, mở lại ghi chú
+  học tập và lọc theo tiến độ ôn.
+- Bộ kiểm thử Rust đạt 9 bài. Một bài kiểm tra Kokoro CUDA được bỏ qua vì
+  cần GPU NVIDIA và tài nguyên CUDA. Các bài đạt bao gồm chuyển đổi dữ
+  liệu cũ, khôi phục JSON và ZIP, và lưu 13 từ trong cùng một buổi.
+
+ENGLISH RELEASE HIGHLIGHTS
+
+- Dictionary entries now group examples and translations under each usage.
+  An entry can have multiple usages, each with its own examples.
+- Notes have a wider workspace and a full-width mode. Expand or collapse
+  sections by heading. Folded content is still searchable.
+- The Vocabulary Notebook organizes words by study session or topic. Save
+  words from the dictionary, keep separate learning notes in each notebook,
+  and filter words by review status. There is no fixed word target, and
+  existing word lists become topic notebooks.

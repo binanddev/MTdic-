@@ -7,8 +7,27 @@ use yew::Callback;
 
 use crate::api;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum NoteTarget {
+    Dictionary(String),
+    Notebook { list_id: String, word_id: String },
+}
+
+impl NoteTarget {
+    async fn save(&self, note: String) -> Result<bool, String> {
+        let (action, args) = match self {
+            Self::Dictionary(id) => ("save_note", json!({"id": id, "note": note})),
+            Self::Notebook { list_id, word_id } => (
+                "notebook_note",
+                json!({"list_id": list_id, "word_id": word_id, "note": note}),
+            ),
+        };
+        api::dictionary(action, args).await
+    }
+}
+
 #[derive(Clone, Default)]
-pub struct NoteSaves(Rc<RefCell<HashMap<String, Draft>>>);
+pub struct NoteSaves(Rc<RefCell<HashMap<NoteTarget, Draft>>>);
 
 impl PartialEq for NoteSaves {
     fn eq(&self, other: &Self) -> bool {
@@ -56,28 +75,28 @@ impl Draft {
 }
 
 impl NoteSaves {
-    pub fn subscribe(&self, id: &str, listener: Callback<SaveStatus>) {
+    pub fn subscribe(&self, id: &NoteTarget, listener: Callback<SaveStatus>) {
         let mut drafts = self.0.borrow_mut();
         let draft = drafts.entry(id.to_owned()).or_default();
         draft.listener = Some(listener);
         draft.notify();
     }
 
-    pub fn unsubscribe(&self, id: &str) {
+    pub fn unsubscribe(&self, id: &NoteTarget) {
         let mut drafts = self.0.borrow_mut();
         if let Some(draft) = drafts.get_mut(id) {
             draft.listener = None;
         }
     }
 
-    pub fn value(&self, id: &str) -> Option<String> {
+    pub fn value(&self, id: &NoteTarget) -> Option<String> {
         self.0
             .borrow()
             .get(id)
             .and_then(|draft| draft.value.clone())
     }
 
-    pub fn update(&self, id: &str, value: String) {
+    pub fn update(&self, id: &NoteTarget, value: String) {
         let mut drafts = self.0.borrow_mut();
         let draft = drafts.entry(id.to_owned()).or_default();
         if draft.value.as_deref() == Some(value.as_str()) {
@@ -91,7 +110,7 @@ impl NoteSaves {
         draft.notify();
     }
 
-    pub fn flush(&self, id: &str) {
+    pub fn flush(&self, id: &NoteTarget) {
         let value = {
             let mut drafts = self.0.borrow_mut();
             let Some(draft) = drafts.get_mut(id) else {
@@ -109,8 +128,7 @@ impl NoteSaves {
         };
         let (saves, id) = (self.clone(), id.to_owned());
         spawn_local(async move {
-            let result =
-                api::dictionary::<bool>("save_note", json!({"id": id, "note": value})).await;
+            let result = id.save(value).await;
             let more = {
                 let mut drafts = saves.0.borrow_mut();
                 let Some(draft) = drafts.get_mut(&id) else {
@@ -151,8 +169,20 @@ impl NoteSaves {
         }
     }
 
-    pub fn forget(&self, id: &str) {
+    pub fn forget(&self, id: &NoteTarget) {
         self.0.borrow_mut().remove(id);
+    }
+
+    pub fn forget_word(&self, word: &str) {
+        self.0.borrow_mut().retain(|target, _| match target {
+            NoteTarget::Dictionary(id) | NoteTarget::Notebook { word_id: id, .. } => id != word,
+        });
+    }
+
+    pub fn forget_notebook(&self, list: &str) {
+        self.0.borrow_mut().retain(
+            |target, _| !matches!(target, NoteTarget::Notebook { list_id, .. } if list_id == list),
+        );
     }
 
     pub fn invalidate_saved(&self) {

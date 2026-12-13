@@ -4,7 +4,20 @@ use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::dictionary::{field, id, now, AppResult};
+use crate::{
+    dictionary::{self, field, id, now, AppResult},
+    study,
+};
+
+pub(crate) fn upgrade_notebooks(db: &Connection) -> AppResult<()> {
+    db.execute_batch(
+        "ALTER TABLE word_lists ADD COLUMN study_date TEXT;
+         CREATE UNIQUE INDEX word_lists_study_date ON word_lists(study_date);
+         ALTER TABLE word_list_items ADD COLUMN note TEXT NOT NULL DEFAULT '';
+         ALTER TABLE word_list_items ADD COLUMN reviewed_at INTEGER;",
+    )?;
+    Ok(())
+}
 
 #[derive(Deserialize)]
 struct ListId {
@@ -33,6 +46,33 @@ struct Membership {
 }
 
 #[derive(Deserialize)]
+struct Today {
+    date: String,
+    name: String,
+    word_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ItemKey {
+    list_id: String,
+    word_id: String,
+}
+
+#[derive(Deserialize)]
+struct ItemNote {
+    #[serde(flatten)]
+    item: ItemKey,
+    note: String,
+}
+
+#[derive(Deserialize)]
+struct Review {
+    #[serde(flatten)]
+    item: ItemKey,
+    reviewed: bool,
+}
+
+#[derive(Deserialize)]
 struct Language {
     language: String,
 }
@@ -49,6 +89,8 @@ pub struct BackupList {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    study_date: Option<String>,
     #[serde(default)]
     words: Vec<WordKey>,
 }
@@ -58,6 +100,12 @@ struct WordKey {
     word: String,
     #[serde(default)]
     pos: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    added_at: Option<i64>,
 }
 
 fn exists(db: &Connection, list: &str) -> AppResult<()> {
@@ -79,13 +127,70 @@ fn name_owner(db: &Connection, name: &str) -> AppResult<Option<String>> {
         .optional()?)
 }
 
-fn insert_list(db: &Connection, name: &str, description: &str) -> AppResult<String> {
+fn insert_list(
+    db: &Connection,
+    name: &str,
+    description: &str,
+    date: Option<&str>,
+) -> AppResult<String> {
     let list = id();
     db.execute(
-        "INSERT INTO word_lists(id,name,description,created_at) VALUES (?,?,?,?)",
-        params![list, name, description, now()],
+        "INSERT INTO word_lists(id,name,description,created_at,study_date) VALUES (?,?,?,?,?)",
+        params![list, name, description, now(), date],
     )?;
     Ok(list)
+}
+
+fn valid_study_date(value: &str) -> AppResult<&str> {
+    let parsed = (|| {
+        let mut parts = value.split('-');
+        let year = parts.next()?.parse().ok()?;
+        let month = time::Month::try_from(parts.next()?.parse::<u8>().ok()?).ok()?;
+        let day = parts.next()?.parse().ok()?;
+        time::Date::from_calendar_date(year, month, day).ok()
+    })();
+    if parsed.is_some_and(|date| date.to_string() == value) {
+        Ok(value)
+    } else {
+        Err("Ngày buổi học không hợp lệ.".into())
+    }
+}
+
+fn ensure_daily(db: &Connection, date: &str, name: &str, description: &str) -> AppResult<String> {
+    if let Some(id) = db
+        .query_row(
+            "SELECT id FROM word_lists WHERE study_date = ?",
+            [date],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    if name_owner(db, name)?.is_none() {
+        return insert_list(db, name, description, Some(date));
+    }
+    // Leave room for the numeric suffix and keep any manually named notebook intact.
+    let prefix: String = name.chars().take(85).collect();
+    for suffix in 2.. {
+        let candidate = format!("{prefix} ({suffix})");
+        if name_owner(db, &candidate)?.is_none() {
+            return insert_list(db, &candidate, description, Some(date));
+        }
+    }
+    unreachable!()
+}
+
+fn today(db: &mut Connection, args: Today) -> AppResult<Value> {
+    let date = valid_study_date(&args.date)?;
+    let name = field(&args.name, "Tên danh sách", 100, true)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let list = ensure_daily(&tx, date, &name, "")?;
+    if let Some(word) = args.word_id {
+        insert_item(&tx, &list, &word)?;
+    }
+    tx.commit()?;
+    Ok(json!({"id":list}))
 }
 
 fn insert_item(db: &Connection, list: &str, word: &str) -> AppResult<()> {
@@ -106,11 +211,14 @@ fn insert_item(db: &Connection, list: &str, word: &str) -> AppResult<()> {
 fn index(db: &Connection, args: ListQuery) -> AppResult<Value> {
     let mut statement = db.prepare(
         "SELECT l.id, l.name, l.description, (SELECT count(*) FROM word_list_items i WHERE i.list_id=l.id),
-         EXISTS(SELECT 1 FROM word_list_items i WHERE i.list_id=l.id AND i.word_id=?)
-         FROM word_lists l ORDER BY l.name, l.id")?;
+         EXISTS(SELECT 1 FROM word_list_items i WHERE i.list_id=l.id AND i.word_id=?),
+         l.study_date,
+         (SELECT count(*) FROM word_list_items i WHERE i.list_id=l.id AND i.reviewed_at IS NOT NULL)
+         FROM word_lists l ORDER BY l.study_date DESC, l.name, l.id")?;
     let rows = statement.query_map([args.word_id], |row| {
         Ok(json!({"id":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"description":row.get::<_,String>(2)?,
-            "count":row.get::<_,u32>(3)?,"included":row.get::<_,bool>(4)?}))
+            "count":row.get::<_,u32>(3)?,"included":row.get::<_,bool>(4)?,
+            "study_date":row.get::<_,Option<String>>(5)?,"reviewed":row.get::<_,u32>(6)?}))
     })?;
     Ok(json!(rows.collect::<rusqlite::Result<Vec<_>>>()?))
 }
@@ -161,14 +269,20 @@ fn items(db: &Connection, args: ItemsQuery) -> AppResult<Value> {
         }
     }
     let mut statement = db.prepare(
-        "SELECT w.id, w.word, w.pos, w.meaning, w.family_id FROM word_list_items i JOIN words w ON w.id=i.word_id
+        "SELECT w.id, w.word, w.pos, w.meaning, w.family_id, i.note != '', i.reviewed_at IS NOT NULL
+         FROM word_list_items i JOIN words w ON w.id=i.word_id
          WHERE i.list_id=? ORDER BY i.added_at DESC, i.rowid DESC")?;
     let rows = statement.query_map([args.id], |row| {
-        Ok((row.get::<_, Option<String>>(4)?, ListWord::from_row(row)?))
+        Ok((
+            row.get::<_, Option<String>>(4)?,
+            ListWord::from_row(row)?,
+            row.get::<_, bool>(5)?,
+            row.get::<_, bool>(6)?,
+        ))
     })?;
     let mut result = Vec::new();
     for row in rows {
-        let (family, word) = row?;
+        let (family, word, has_note, reviewed) = row?;
         let relatives: Vec<_> = family
             .as_ref()
             .and_then(|family| families.get(family))
@@ -177,6 +291,8 @@ fn items(db: &Connection, args: ItemsQuery) -> AppResult<Value> {
             .filter(|relative| relative.id != word.id)
             .collect();
         let mut item = serde_json::to_value(word)?;
+        item["has_note"] = json!(has_note);
+        item["reviewed"] = json!(reviewed);
         if !relatives.is_empty() {
             item["family"] = json!(relatives);
         }
@@ -202,7 +318,7 @@ fn save(db: &mut Connection, args: Save) -> AppResult<Value> {
         )?;
         list
     } else {
-        insert_list(&tx, &name, &description)?
+        insert_list(&tx, &name, &description, None)?
     };
     if let Some(word) = args.word_id {
         insert_item(&tx, &list, &word)?;
@@ -226,27 +342,66 @@ fn membership(db: &mut Connection, args: Membership) -> AppResult<Value> {
     Ok(json!(true))
 }
 
+fn item_detail(db: &Connection, item: ItemKey) -> AppResult<Value> {
+    let note: String = db
+        .query_row(
+            "SELECT note FROM word_list_items WHERE list_id=? AND word_id=?",
+            params![item.list_id, item.word_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or("Mục từ không còn trong sổ.")?;
+    Ok(json!({"note": note, "detail": dictionary::detail(db, &item.word_id)?}))
+}
+
+fn update_item(
+    db: &Connection,
+    item: &ItemKey,
+    note: Option<&str>,
+    reviewed: Option<bool>,
+) -> AppResult<Value> {
+    if db.execute(
+        "UPDATE word_list_items SET note = COALESCE(?1, note),
+           reviewed_at = CASE ?2 WHEN 1 THEN COALESCE(reviewed_at, ?3) WHEN 0 THEN NULL ELSE reviewed_at END
+         WHERE list_id = ?4 AND word_id = ?5",
+        params![note, reviewed, now(), item.list_id, item.word_id],
+    )? == 0 {
+        return Err("Mục từ không còn trong sổ.".into());
+    }
+    Ok(json!(true))
+}
+
 pub fn backup(db: &Connection) -> AppResult<Vec<BackupList>> {
-    let mut query = db.prepare("SELECT id,name,description FROM word_lists ORDER BY name")?;
+    let mut query =
+        db.prepare("SELECT id,name,description,study_date FROM word_lists ORDER BY name")?;
     let mut words = db.prepare(
-        "SELECT w.word,w.pos FROM word_list_items i JOIN words w ON w.id=i.word_id
+        "SELECT w.word,w.pos,i.note,i.reviewed_at,i.added_at FROM word_list_items i JOIN words w ON w.id=i.word_id
          WHERE i.list_id=? ORDER BY i.added_at,i.rowid",
     )?;
     let mut result = Vec::new();
     let rows = query.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+        ))
     })?;
     for row in rows {
-        let (list, name, description) = row?;
+        let (list, name, description, study_date) = row?;
         let entries = words.query_map([list], |row| {
             Ok(WordKey {
                 word: row.get(0)?,
                 pos: row.get(1)?,
+                note: row.get(2)?,
+                reviewed_at: row.get(3)?,
+                added_at: row.get(4)?,
             })
         })?;
         result.push(BackupList {
             name,
             description,
+            study_date,
             words: entries.collect::<rusqlite::Result<_>>()?,
         });
     }
@@ -257,16 +412,33 @@ pub fn restore(db: &Connection, lists: &[BackupList]) -> AppResult<()> {
     for list in lists {
         let name = field(&list.name, "Tên danh sách", 100, true)?;
         let description = field(&list.description, "Mô tả", 500, false)?;
-        let list_id = match name_owner(db, &name)? {
-            Some(id) => id,
-            None => insert_list(db, &name, &description)?,
+        let list_id = if let Some(date) = &list.study_date {
+            ensure_daily(db, valid_study_date(date)?, &name, &description)?
+        } else {
+            match name_owner(db, &name)? {
+                Some(id) => id,
+                None => insert_list(db, &name, &description, None)?,
+            }
         };
         for key in &list.words {
             let word = field(&key.word, "Mặt chữ", 160, true)?;
+            let note = study::validate_note(&key.note)?;
             db.execute(
-                "INSERT OR IGNORE INTO word_list_items(list_id,word_id,added_at)
-                 SELECT ?1,id,?2 FROM words WHERE word=?3",
-                params![list_id, now(), word],
+                "INSERT INTO word_list_items(list_id,word_id,added_at,note,reviewed_at)
+                 SELECT ?1,id,?2,?3,?4 FROM words WHERE word=?5
+                 ON CONFLICT(list_id,word_id) DO UPDATE SET
+                     added_at = min(added_at, excluded.added_at),
+                     note = CASE WHEN note = '' THEN excluded.note ELSE note END,
+                     reviewed_at = CASE WHEN reviewed_at IS NULL THEN excluded.reviewed_at
+                                        WHEN excluded.reviewed_at IS NULL THEN reviewed_at
+                                        ELSE max(reviewed_at, excluded.reviewed_at) END",
+                params![
+                    list_id,
+                    key.added_at.unwrap_or_else(now),
+                    note,
+                    key.reviewed_at,
+                    word
+                ],
             )?;
         }
     }
@@ -277,6 +449,17 @@ pub fn run(db: &mut Connection, action: &str, args: Value) -> AppResult<Value> {
     match action {
         "lists" => index(db, serde_json::from_value(args)?),
         "list_items" => items(db, serde_json::from_value(args)?),
+        "notebook_today" => today(db, serde_json::from_value(args)?),
+        "notebook_entry" => item_detail(db, serde_json::from_value(args)?),
+        "notebook_note" => {
+            let args: ItemNote = serde_json::from_value(args)?;
+            let note = study::validate_note(&args.note)?;
+            update_item(db, &args.item, Some(&note), None)
+        }
+        "notebook_review" => {
+            let args: Review = serde_json::from_value(args)?;
+            update_item(db, &args.item, None, Some(args.reviewed))
+        }
         "list_save" => save(db, serde_json::from_value(args)?),
         "list_membership" => membership(db, serde_json::from_value(args)?),
         "list_delete" => {
@@ -345,5 +528,95 @@ pub fn run(db: &mut Connection, action: &str, args: Value) -> AppResult<Value> {
             Ok(json!(args.language))
         }
         _ => Err("Thao tác không được hỗ trợ.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_lists_become_notebooks_and_daily_learning_notes_are_independent() -> AppResult<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("dictionary.sqlite3");
+        let db = dictionary::prepare(&path)?;
+        let word: String = db.query_row("SELECT id FROM words WHERE word='prove'", [], |row| {
+            row.get(0)
+        })?;
+        db.execute_batch(
+            "DROP INDEX word_lists_study_date;
+             ALTER TABLE word_lists DROP COLUMN study_date;
+             ALTER TABLE word_list_items DROP COLUMN note;
+             ALTER TABLE word_list_items DROP COLUMN reviewed_at;
+             PRAGMA user_version = 7;
+             INSERT INTO word_lists(id,name,created_at) VALUES ('old','My old list',0);",
+        )?;
+        db.execute("INSERT INTO word_list_items VALUES ('old', ?, 0)", [&word])?;
+        drop(db);
+
+        let mut db = dictionary::prepare(&path)?;
+        let old = json!({"list_id": "old", "word_id": word});
+        assert_eq!(run(&mut db, "notebook_entry", old.clone())?["note"], "");
+        let daily = json!({"date": "2026-12-13", "name": "Buổi học 13/12/2026", "word_id": word});
+        let opened = run(&mut db, "notebook_today", daily.clone())?;
+        assert_eq!(run(&mut db, "notebook_today", daily)?, opened);
+        assert!(run(
+            &mut db,
+            "notebook_today",
+            json!({"date": "2026-02-29", "name": "Invalid"})
+        )
+        .is_err());
+        let list = opened["id"].as_str().unwrap();
+        let daily_item = json!({"list_id": list, "word_id": word});
+        let mut edit = daily_item.clone();
+        edit["note"] = json!("Write a sentence using prove.");
+        run(&mut db, "notebook_note", edit)?;
+        let mut review = daily_item.clone();
+        review["reviewed"] = json!(true);
+        run(&mut db, "notebook_review", review.clone())?;
+
+        let index = run(&mut db, "lists", json!({"word_id": word}))?;
+        assert_eq!(index[0]["study_date"], "2026-12-13");
+        assert_eq!(index[0]["count"], 1);
+        assert_eq!(index[0]["reviewed"], 1);
+        assert_eq!(index[1]["study_date"], Value::Null);
+        let saved = run(&mut db, "notebook_entry", daily_item.clone())?;
+        assert_eq!(saved["note"], "Write a sentence using prove.");
+        assert_eq!(saved["detail"]["note"], "");
+        assert_eq!(run(&mut db, "notebook_entry", old)?["note"], "");
+        review["reviewed"] = json!(false);
+        run(&mut db, "notebook_review", review)?;
+        assert_eq!(
+            run(&mut db, "list_items", json!({"id": list}))?[0]["reviewed"],
+            false
+        );
+        assert_eq!(
+            run(&mut db, "notebook_entry", daily_item)?["note"],
+            saved["note"]
+        );
+        let extra_words = (1..=12)
+            .map(|number| format!("zz-review-{number}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        dictionary::run(
+            &path,
+            "apply_import",
+            json!({
+                "format": "text", "mode": "skip", "content": extra_words,
+            }),
+        )?;
+        let more = db
+            .prepare("SELECT id FROM words WHERE word LIKE 'zz-review-%'")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for word_id in more {
+            run(
+                &mut db,
+                "list_membership",
+                json!({"list_id": list, "word_id": word_id, "included": true}),
+            )?;
+        }
+        assert_eq!(run(&mut db, "lists", json!({}))?[0]["count"], 13);
+        Ok(())
     }
 }

@@ -14,7 +14,7 @@ use crate::{kokoro, lists, study, transfer};
 mod usage;
 pub use usage::Usage;
 pub(crate) use usage::{
-    merge_entries, parts_of_speech, replace_meanings, set_usages, usage_meaning, usages,
+    merge_entries, migrate_legacy_usages, parts_of_speech, replace_meanings, set_usages, usage_meaning, usages,
 };
 
 pub type AppResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -25,6 +25,8 @@ const PAGE_SIZE: usize = 60;
 pub struct Example {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_id: Option<String>,
     pub sentence: String,
     pub translation: Option<String>,
 }
@@ -131,8 +133,9 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
         suggestion_history,
         family_group,
         audio_file,
-        examples,
+        mut examples,
     } = entry;
+    let usages = usage::validate_usages(usages, &meaning, &mut examples)?;
     let mut unique: Vec<Example> = Vec::new();
     let mut index = std::collections::HashMap::new();
     for example in examples {
@@ -150,7 +153,7 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
             }
             continue;
         }
-        let key = example_key(&sentence);
+        let key = (example.usage_id.clone(), example_key(&sentence));
         match index.entry(key) {
             std::collections::hash_map::Entry::Occupied(found) => {
                 let position: usize = *found.get();
@@ -162,6 +165,7 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
                 slot.insert(unique.len());
                 unique.push(Example {
                     id: None,
+                    usage_id: example.usage_id,
                     sentence,
                     translation,
                 });
@@ -185,7 +189,6 @@ pub fn validate_entry(entry: Entry) -> AppResult<Entry> {
     {
         return Err("audio_file phải là tên một file .mp3.".into());
     }
-    let usages = usage::validate_usages(usages, &meaning)?;
     Ok(Entry {
         word: field(&word, "Từ vựng", 160, true)?,
         pos: field(&parts_of_speech(&pos), "Loại từ", 160, false)?,
@@ -222,7 +225,7 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "foreign_keys", true)?;
     register_search(&db)?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 6 {
+    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 8 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
@@ -246,6 +249,10 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
         if (1..6).contains(&version) {
             tx.execute_batch("ALTER TABLE words ADD COLUMN usages TEXT NOT NULL DEFAULT '[]';")?;
         }
+        if (1..7).contains(&version) {
+            tx.execute_batch("ALTER TABLE examples ADD COLUMN usage_id TEXT;")?;
+            migrate_legacy_usages(&tx)?;
+        }
         if version == 0 {
             for entry in transfer::parse_text(include_str!("starter.txt"))? {
                 let entry = validate_entry(entry)?;
@@ -255,7 +262,10 @@ pub(crate) fn prepare(path: &Path) -> AppResult<Connection> {
         }
         if version < 6 {
             usage::consolidate_headwords(&tx)?;
-            tx.pragma_update(None, "user_version", 6)?;
+        }
+        if version < 8 {
+            lists::upgrade_notebooks(&tx)?;
+            tx.pragma_update(None, "user_version", 8)?;
         }
         tx.commit()?;
     }
@@ -294,13 +304,14 @@ pub fn get_word(db: &Connection, id: &str) -> AppResult<StoredWord> {
 
 pub fn examples(db: &Connection, id: &str) -> AppResult<Vec<Example>> {
     let mut statement = db.prepare(
-        "SELECT id, sentence, translation FROM examples WHERE word_id = ? ORDER BY rowid",
+        "SELECT id, sentence, translation, usage_id FROM examples WHERE word_id = ? ORDER BY rowid",
     )?;
     let rows = statement.query_map([id], |row| {
         Ok(Example {
             id: row.get(0)?,
             sentence: row.get(1)?,
             translation: row.get(2)?,
+            usage_id: row.get(3)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -308,13 +319,14 @@ pub fn examples(db: &Connection, id: &str) -> AppResult<Vec<Example>> {
 
 pub fn insert_examples(db: &Connection, word_id: &str, examples: &[Example]) -> AppResult<()> {
     let mut statement =
-        db.prepare("INSERT INTO examples(id, word_id, sentence, translation) VALUES (?, ?, ?, ?)")?;
+        db.prepare("INSERT INTO examples(id, word_id, sentence, translation, usage_id) VALUES (?, ?, ?, ?, ?)")?;
     for example in examples {
         statement.execute(params![
             id(),
             word_id,
             example.sentence,
-            example.translation
+            example.translation,
+            example.usage_id
         ])?;
     }
     Ok(())
@@ -573,7 +585,7 @@ fn search(db: &Connection, args: Search) -> AppResult<Value> {
                         WHEN 3 THEN 100 WHEN 2 THEN 80 WHEN 1 THEN 68 ELSE 0 END ELSE 0 END,
                     CASE WHEN :scope IN ('all', 'meaning') THEN CASE max(
                         match_quality(meaning, :query), match_quality(keywords, :query),
-                        coalesce((SELECT max(match_quality(coalesce(json_extract(u.value, '$.context'), ''), :query))
+                        coalesce((SELECT max(match_quality(coalesce(json_extract(u.value, '$.meaning'), ''), :query))
                                   FROM json_each(w.usages) u), 0))
                         WHEN 3 THEN 78 WHEN 2 THEN 74 WHEN 1 THEN 62 ELSE 0 END ELSE 0 END,
                     CASE WHEN :scope IN ('all', 'details') AND
@@ -628,8 +640,8 @@ fn search(db: &Connection, args: Search) -> AppResult<Value> {
     Ok(json!({ "words": words, "more": more }))
 }
 
-fn detail(db: &Connection, args: Select) -> AppResult<Value> {
-    let word = get_word(db, &args.id)?;
+pub(crate) fn detail(db: &Connection, id: &str) -> AppResult<Value> {
+    let word = get_word(db, id)?;
     let mut statement = db.prepare(
         "SELECT id, word, pos, meaning FROM words WHERE family_id = ? AND id != ? ORDER BY word, pos",
     )?;
@@ -766,7 +778,7 @@ pub fn run(path: &Path, action: &str, args: Value) -> AppResult<Value> {
     let mut db = prepare(path)?;
     match action {
         "search" => search(&db, serde_json::from_value(args)?),
-        "detail" => detail(&db, serde_json::from_value(args)?),
+        "detail" => detail(&db, &serde_json::from_value::<Select>(args)?.id),
         "save" => save(&mut db, serde_json::from_value(args)?),
         "management_words" => crate::word_management::list(&db, serde_json::from_value(args)?),
         "save_management_word" => {

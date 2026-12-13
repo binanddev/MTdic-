@@ -12,7 +12,7 @@ use super::{archive, validate_mp3, AppResult, MAX_AUDIO};
 use crate::kokoro::Cache;
 
 const MANIFEST: &str = "mtdic-backup.json";
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 const MAX_TABLE: u64 = 256 * 1024 * 1024;
 const INVALID: &str = "Bản sao lưu toàn bộ không hợp lệ.";
 const LARGE_TABLE: &str = "Tệp JSON vượt quá 256 MiB.";
@@ -30,10 +30,10 @@ const TABLES: &[(&str, &str)] = &[
         "words",
         "id, word, pos, ipa, meaning, keywords, family_id, audio_file, created_at, updated_at, note, lookup_count, suggestions_enabled, usages",
     ),
-    ("examples", "id, word_id, sentence, translation"),
+    ("examples", "id, word_id, sentence, translation, usage_id"),
     ("study_suggestions", "batch_id, word_id, suggested_at, position"),
-    ("word_lists", "id, name, description, created_at"),
-    ("word_list_items", "list_id, word_id, added_at"),
+    ("word_lists", "id, name, description, created_at, study_date"),
+    ("word_list_items", "list_id, word_id, added_at, note, reviewed_at"),
     ("app_preferences", "key, value"),
     ("pronunciation_audio", "text, data"),
 ];
@@ -71,7 +71,7 @@ pub(super) fn manifest(source: &mut archive::Source) -> AppResult<Option<Manifes
         return Ok(None);
     };
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    if manifest.version != VERSION {
+    if !(1..=VERSION).contains(&manifest.version) {
         return Err("Phiên bản bản sao lưu toàn bộ chưa được hỗ trợ.".into());
     }
     Ok(Some(manifest))
@@ -176,7 +176,19 @@ pub(super) fn restore(
         }
         let bind = vec!["?"; column_count].join(", ");
         let mut insert = db.prepare(&format!("INSERT INTO {table}({columns}) VALUES ({bind})"))?;
-        for record in records {
+        for mut record in records {
+            if manifest.version == 1 && table == "examples" && record.len() == column_count - 1 {
+                record.push(Cell::Null);
+            }
+            if manifest.version < 3 {
+                match table {
+                    "word_lists" if record.len() == column_count - 1 => record.push(Cell::Null),
+                    "word_list_items" if record.len() == column_count - 2 => {
+                        record.extend([Cell::Text(String::new()), Cell::Null]);
+                    }
+                    _ => {}
+                }
+            }
             if record.len() != column_count {
                 return Err(INVALID.into());
             }
@@ -211,6 +223,9 @@ pub(super) fn restore(
     }
     if audio != manifest.audio {
         return Err(INVALID.into());
+    }
+    if manifest.version == 1 {
+        crate::dictionary::migrate_legacy_usages(db)?;
     }
     Ok(())
 }

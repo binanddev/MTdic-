@@ -82,16 +82,16 @@ pub struct Word {
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
 pub struct Example {
     pub id: Option<String>,
+    #[serde(default)]
+    pub usage_id: Option<String>,
     pub sentence: String,
     pub translation: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
 pub struct Usage {
-    #[serde(default)]
+    pub id: String,
     pub meaning: String,
-    #[serde(default)]
-    pub context: String,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]

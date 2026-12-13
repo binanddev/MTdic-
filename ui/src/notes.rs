@@ -1,13 +1,18 @@
-use crate::i18n::{tr, Language};
+mod folding;
+
+use crate::i18n::{tr, trf, Language};
 use std::{cell::RefCell, rc::Rc};
 
-use wasm_bindgen::JsCast;
-use web_sys::{Document, Element, HtmlDocument, HtmlElement, Node, Range, Selection};
+use wasm_bindgen::{closure::Closure, JsCast};
+use web_sys::{
+    Document, Element, HtmlDocument, HtmlElement, Node, Range, ResizeObserver, Selection,
+    StaticRange,
+};
 use yew::prelude::*;
 
 use crate::{
-    note_document,
-    note_saves::{NoteSaves, SaveStatus},
+    icon, note_document,
+    note_saves::{NoteSaves, NoteTarget, SaveStatus},
 };
 
 #[derive(Clone, Copy)]
@@ -206,10 +211,11 @@ struct Editor {
     menu: UseStateHandle<Option<SlashMenu>>,
     table_active: UseStateHandle<bool>,
     is_empty: UseStateHandle<bool>,
+    folds: UseStateHandle<Vec<folding::Control>>,
     bookmark: Rc<RefCell<Option<Range>>>,
     ignored_query: Rc<RefCell<Option<String>>>,
     saves: NoteSaves,
-    id: String,
+    id: NoteTarget,
 }
 
 impl Editor {
@@ -267,14 +273,97 @@ impl Editor {
     }
 
     fn save(&self) {
-        if let Some(value) = self
-            .node
-            .cast::<HtmlElement>()
-            .as_ref()
-            .and_then(note_document::snapshot)
-        {
+        let Some(element) = self.node.cast::<HtmlElement>() else {
+            return;
+        };
+        folding::refresh(&element);
+        self.folds.set(folding::controls(&element));
+        if let Some(value) = note_document::snapshot(&element) {
             self.is_empty.set(value.is_empty());
             self.saves.update(&self.id, value);
+        }
+    }
+
+    fn toggle_fold(&self, control: &folding::Control) {
+        let Some(element) = self.node.cast::<HtmlElement>() else {
+            return;
+        };
+        let heading = &control.heading;
+        if heading.has_attribute(note_document::COLLAPSED) {
+            let _ = heading.remove_attribute(note_document::COLLAPSED);
+        } else {
+            let _ = heading.set_attribute(note_document::COLLAPSED, "");
+            folding::refresh(&element);
+            if selection(&element)
+                .is_some_and(|(_, range)| folding::intersects_hidden(&element, &range))
+            {
+                caret(&element, heading, false);
+                self.refresh_selection(false);
+            }
+        }
+        self.menu.set(None);
+        self.save();
+    }
+
+    fn reveal_if_hidden(&self, element: &HtmlElement, range: &Range) -> bool {
+        if range.collapsed() || !folding::intersects_hidden(element, range) {
+            return false;
+        }
+        folding::open_intersected(element, range);
+        self.save();
+        true
+    }
+
+    fn before_input(&self, event: &InputEvent) {
+        let Some(element) = self.node.cast::<HtmlElement>() else {
+            return;
+        };
+        if element
+            .query_selector("[data-note-fold-hidden]")
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            return;
+        }
+        let Some(doc) = element.owner_document() else {
+            return;
+        };
+        // An edit across visible blocks can cross folded content in the DOM. Reveal that
+        // content before letting the user apply the edit to the selection.
+        let mut ranges: Vec<Range> = event
+            .get_target_ranges()
+            .iter()
+            .filter_map(|value| {
+                let target = value.dyn_into::<StaticRange>().ok()?;
+                let range = doc.create_range().ok()?;
+                range
+                    .set_start(&target.start_container(), target.start_offset())
+                    .ok()?;
+                range
+                    .set_end(&target.end_container(), target.end_offset())
+                    .ok()?;
+                Some(range)
+            })
+            .collect();
+        if ranges.is_empty() {
+            ranges.extend(selection(&element).map(|(_, range)| range));
+        }
+        if ranges
+            .iter()
+            .any(|range| self.reveal_if_hidden(&element, range))
+        {
+            event.prevent_default();
+            return;
+        }
+        if event.input_type() == "insertParagraph" {
+            if let Some(heading) = near_element(
+                &element,
+                "h1[data-note-collapsed], h2[data-note-collapsed], h3[data-note-collapsed]",
+            ) {
+                let _ = heading.remove_attribute(note_document::COLLAPSED);
+                folding::refresh(&element);
+            }
         }
     }
 
@@ -302,6 +391,9 @@ impl Editor {
             return;
         };
         self.focus(&editor, &doc);
+        if selection(&editor).is_some_and(|(_, range)| self.reveal_if_hidden(&editor, &range)) {
+            return;
+        }
         if remove_slash {
             let Some((range, _)) = slash_token(&editor) else {
                 self.menu.set(None);
@@ -525,6 +617,11 @@ impl Editor {
                 if let Some(pre) = near_element(&editor, "pre") {
                     if let Some(doc) = editor.owner_document() {
                         event.prevent_default();
+                        if selection(&editor)
+                            .is_some_and(|(_, range)| self.reveal_if_hidden(&editor, &range))
+                        {
+                            return;
+                        }
                         if control {
                             if let (Ok(paragraph), Some(parent)) =
                                 (doc.create_element("p"), pre.parent_node())
@@ -553,9 +650,17 @@ fn new_cell(doc: &Document, kind: &str) -> Option<Element> {
 
 #[derive(Properties, PartialEq)]
 pub struct NoteProps {
-    pub id: String,
+    pub target: NoteTarget,
     pub note: String,
     pub saves: NoteSaves,
+    #[prop_or("Ghi chú")]
+    pub title: &'static str,
+    #[prop_or("Viết ghi chú hoặc gõ / để chèn khối…")]
+    pub placeholder: &'static str,
+    #[prop_or_default]
+    pub expanded: bool,
+    #[prop_or_default]
+    pub on_toggle_expanded: Option<Callback<()>>,
 }
 
 #[function_component(InlineNote)]
@@ -563,6 +668,8 @@ pub fn inline_note(props: &NoteProps) -> Html {
     let language = use_context::<Language>().unwrap_or_default();
     let node = use_node_ref();
     let popup = use_node_ref();
+    let gutter = use_node_ref();
+    let folds = use_state_eq(Vec::<folding::Control>::new);
     let menu = use_state(|| None::<SlashMenu>);
     let table_active = use_state_eq(|| false);
     let status = use_state_eq(SaveStatus::default);
@@ -572,19 +679,22 @@ pub fn inline_note(props: &NoteProps) -> Html {
     let ignored_query = use_mut_ref(|| None::<String>);
 
     {
-        let (node, saves, initialized, is_empty) = (
+        let (node, saves, initialized, is_empty, folds) = (
             node.clone(),
             props.saves.clone(),
             initialized.clone(),
             is_empty.clone(),
+            folds.clone(),
         );
         use_effect_with(
-            (props.id.clone(), props.note.clone()),
+            (props.target.clone(), props.note.clone()),
             move |(id, stored)| {
                 if let Some(element) = node.cast::<HtmlElement>() {
                     let draft = saves.value(id);
                     if !*initialized.borrow() || draft.is_none() {
                         note_document::load(&element, &draft.unwrap_or_else(|| stored.clone()));
+                        folding::refresh(&element);
+                        folds.set(folding::controls(&element));
                         is_empty.set(
                             note_document::snapshot(&element).is_none_or(|note| note.is_empty()),
                         );
@@ -595,7 +705,43 @@ pub fn inline_note(props: &NoteProps) -> Html {
         );
     }
     {
-        let (id, saves, status) = (props.id.clone(), props.saves.clone(), status.clone());
+        let (node, folds) = (node.clone(), folds.clone());
+        use_effect_with((), move |_| {
+            let resize = node.cast::<HtmlElement>().and_then(|element| {
+                let observe_element = element.clone();
+                let callback = Closure::<dyn FnMut()>::new(move || {
+                    folds.set(folding::controls(&element));
+                });
+                let observer = ResizeObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+                observer.observe(&observe_element);
+                Some((observer, callback))
+            });
+            move || {
+                if let Some((observer, _callback)) = resize {
+                    observer.disconnect();
+                }
+            }
+        });
+    }
+    {
+        let gutter = gutter.clone();
+        use_effect_with((*folds).clone(), move |folds| {
+            if let Some(gutter) = gutter.cast::<HtmlElement>() {
+                let mut child = gutter.first_element_child();
+                for fold in folds {
+                    let Some(button) = child else { break };
+                    child = button.next_element_sibling();
+                    if let Some(button) = button.dyn_ref::<HtmlElement>() {
+                        let _ = button
+                            .style()
+                            .set_property("top", &format!("{}px", fold.top));
+                    }
+                }
+            }
+        });
+    }
+    {
+        let (id, saves, status) = (props.target.clone(), props.saves.clone(), status.clone());
         use_effect_with(id.clone(), move |_| {
             saves.subscribe(&id, Callback::from(move |next| status.set(next)));
             move || {
@@ -652,18 +798,34 @@ pub fn inline_note(props: &NoteProps) -> Html {
         menu: menu.clone(),
         table_active: table_active.clone(),
         is_empty: is_empty.clone(),
+        folds: folds.clone(),
         bookmark,
         ignored_query,
         saves: props.saves.clone(),
-        id: props.id.clone(),
+        id: props.target.clone(),
     };
     {
         let editor = editor.clone();
-        use_effect_with(props.id.clone(), move |_| {
-            let listener = editor.node.cast::<HtmlElement>().map(|node| {
-                gloo_events::EventListener::new(&node, "compositionend", move |_| editor.save())
+        use_effect_with(props.target.clone(), move |_| {
+            let listeners = editor.node.cast::<HtmlElement>().map(|node| {
+                let after_composition = editor.clone();
+                [
+                    gloo_events::EventListener::new(&node, "compositionend", move |_| {
+                        after_composition.save()
+                    }),
+                    gloo_events::EventListener::new_with_options(
+                        &node,
+                        "beforeinput",
+                        gloo_events::EventListenerOptions::enable_prevent_default(),
+                        move |event| {
+                            if let Some(input) = event.dyn_ref::<InputEvent>() {
+                                editor.before_input(input);
+                            }
+                        },
+                    ),
+                ]
             });
-            move || drop(listener)
+            move || drop(listeners)
         });
     }
     let save_on_input = {
@@ -679,19 +841,21 @@ pub fn inline_note(props: &NoteProps) -> Html {
         let editor = editor.clone();
         Callback::from(move |event: web_sys::Event| {
             event.prevent_default();
-            if let Some(text) = event
+            let Some(element) = editor.node.cast::<HtmlElement>() else {
+                return;
+            };
+            if selection(&element)
+                .is_some_and(|(_, range)| editor.reveal_if_hidden(&element, &range))
+            {
+                return;
+            }
+            let text = event
                 .dyn_ref::<web_sys::ClipboardEvent>()
                 .and_then(|clipboard| clipboard.clipboard_data())
-                .and_then(|data| data.get_data("text/plain").ok())
-            {
-                if let Some(document) = editor
-                    .node
-                    .cast::<HtmlElement>()
-                    .and_then(|node| node.owner_document())
-                {
-                    command(&document, "insertText", &text);
-                    editor.save();
-                }
+                .and_then(|data| data.get_data("text/plain").ok());
+            if let (Some(text), Some(document)) = (text, element.owner_document()) {
+                command(&document, "insertText", &text);
+                editor.save();
             }
         })
     };
@@ -703,7 +867,7 @@ pub fn inline_note(props: &NoteProps) -> Html {
         }
     };
     let retry = {
-        let (saves, id) = (props.saves.clone(), props.id.clone());
+        let (saves, id) = (props.saves.clone(), props.target.clone());
         move |_| saves.flush(&id)
     };
     let tools = TOOLBAR.into_iter().map(|(label, title, tool)| {
@@ -716,12 +880,21 @@ pub fn inline_note(props: &NoteProps) -> Html {
     html! {
         <section class="inline-note" aria-label={tr("Ghi chú mục từ")}>
             <div class="section-heading">
-                <h2>{tr("Ghi chú")}</h2>
-                <span class="note-status" role="status">{match &*status {
-                    SaveStatus::Idle | SaveStatus::Failed(_) => "",
-                    SaveStatus::Saving => tr("Đang lưu…"),
-                    SaveStatus::Saved => tr("Đã lưu"),
-                }}</span>
+                <h2>{tr(props.title)}</h2>
+                <div class="note-panel-actions">
+                    <span class="note-status" role="status">{match &*status {
+                        SaveStatus::Idle | SaveStatus::Failed(_) => "",
+                        SaveStatus::Saving => tr("Đang lưu…"),
+                        SaveStatus::Saved => tr("Đã lưu"),
+                    }}</span>
+                    if let Some(toggle) = &props.on_toggle_expanded {
+                        <button type="button" class="button secondary note-expand" aria-pressed={props.expanded.to_string()}
+                            onclick={toggle.reform(|_| ())}>
+                            {icon(if props.expanded { "minimize" } else { "expand" })}
+                            {if props.expanded { tr("Thu nhỏ ghi chú") } else { tr("Mở rộng ghi chú") }}
+                        </button>
+                    }
+                </div>
             </div>
                 <div class="note-tools" role="group" aria-label={tr("Định dạng ghi chú")}>{for tools}</div>
                 if *table_active {
@@ -732,17 +905,37 @@ pub fn inline_note(props: &NoteProps) -> Html {
                             onclick={{let editor = editor.clone(); move |_| { editor.add_table_space(true); }}}>{tr("+ Cột")}</button>
                     </div>
                 }
-                <div ref={node} class={classes!("note-content", "note-surface", (*is_empty).then_some("empty-note"))} contenteditable="true" role="textbox"
-                    aria-label={tr("Nội dung ghi chú")} data-placeholder={tr("Viết ghi chú hoặc gõ / để chèn khối…")} aria-multiline="true" aria-describedby="note-help"
-                    oninput={save_on_input} onclick={click} onpaste={paste}
-                    onchange={{let editor = editor.clone(); move |_| editor.save()}}
-                    ondragover={|event: DragEvent| event.prevent_default()}
-                    ondrop={|event: DragEvent| event.prevent_default()}
-                    onkeydown={{let editor = editor.clone(); move |event| editor.keyboard(event)}}
-                    onkeyup={{let editor = editor.clone(); move |event: KeyboardEvent| {
-                        if event.key().starts_with("Arrow") { editor.refresh_selection(false); }
-                    }}}
-                    onblur={{let editor = editor.clone(); move |_| { editor.menu.set(None); editor.saves.flush(&editor.id); }}} />
+                <div class="note-editor">
+                    <div ref={node} class={classes!("note-content", "note-surface", (*is_empty).then_some("empty-note"))} contenteditable="true" role="textbox"
+                        aria-label={tr("Nội dung ghi chú")} data-placeholder={tr(props.placeholder)} aria-multiline="true" aria-describedby="note-help"
+                        oninput={save_on_input} onclick={click} onpaste={paste}
+                        onchange={{let editor = editor.clone(); move |_| editor.save()}}
+                        ondragover={|event: DragEvent| event.prevent_default()}
+                        ondrop={|event: DragEvent| event.prevent_default()}
+                        onkeydown={{let editor = editor.clone(); move |event| editor.keyboard(event)}}
+                        onkeyup={{let editor = editor.clone(); move |event: KeyboardEvent| {
+                            if event.key().starts_with("Arrow") { editor.refresh_selection(false); }
+                        }}}
+                        onblur={{let editor = editor.clone(); move |_| { editor.menu.set(None); editor.saves.flush(&editor.id); }}} />
+                    <div class="note-fold-controls" ref={gutter}>
+                        {for folds.iter().map(|control| {
+                            let label = if control.title.is_empty() {
+                                if control.collapsed { tr("Mở lại phần ghi chú").into() } else { tr("Thu gọn phần ghi chú").into() }
+                            } else {
+                                trf(if control.collapsed { "Mở lại {}" } else { "Thu gọn {}" }, &[&control.title])
+                            };
+                            let (editor, control) = (editor.clone(), control.clone());
+                            html! {
+                                <button type="button" key={control.index} class="note-fold-toggle" title={label.clone()}
+                                    aria-label={label} aria-expanded={(!control.collapsed).to_string()}
+                                    onmousedown={|event: MouseEvent| event.prevent_default()}
+                                    onclick={move |_| editor.toggle_fold(&control)}>
+                                    {icon("chevron")}
+                                </button>
+                            }
+                        })}
+                    </div>
+                </div>
             <p id="note-help" class="hint note-help">{tr("Gõ / để chèn khối · Ctrl+Enter để rời khối mã")}</p>
             if let SaveStatus::Failed(error) = &*status {
                 <div class="form-error" role="alert">{error.clone()}{" "}<button class="table-link" onclick={retry}>{tr("Thử lưu lại")}</button></div>

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlTemplateElement, Node};
 
+pub(crate) const COLLAPSED: &str = "data-note-collapsed";
+
 const RICH_PREFIX: &str = "#!mtdic-rich-note/1\n";
 
 #[derive(Deserialize, Serialize)]
@@ -93,6 +95,9 @@ fn copy_safe(doc: &Document, from: &Node, to: &Node, depth: u8) {
             let _ = output.set_attribute("checked", "");
         }
     }
+    if matches!(safe_tag, "h1" | "h2" | "h3") && element.has_attribute(COLLAPSED) {
+        let _ = output.set_attribute(COLLAPSED, "");
+    }
     if safe_tag == "ol" {
         if let Some(start) = element
             .get_attribute("start")
@@ -139,7 +144,10 @@ pub fn snapshot(editor: &HtmlElement) -> Option<String> {
     let doc = editor.owner_document()?;
     let holder = doc.create_element("div").ok()?;
     copy_children(&doc, editor, &holder, 0);
+    // Search and export include the whole note while sections are folded in the editor.
+    let _ = editor.set_attribute("data-note-show-folds", "");
     let text = editor.inner_text().replace('\u{200b}', "");
+    let _ = editor.remove_attribute("data-note-show-folds");
     if text.trim().is_empty()
         && holder
             .query_selector("table, pre, input, hr")

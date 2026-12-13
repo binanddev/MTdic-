@@ -291,6 +291,7 @@ fn plan(db: &Connection, blocks: Vec<Block>) -> AppResult<(Vec<Pending>, usize)>
                     }
                     let after = vec![Example {
                         id: None,
+                        usage_id: None,
                         sentence,
                         translation,
                     }];

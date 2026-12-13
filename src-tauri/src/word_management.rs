@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::dictionary::{
     example_key, examples, field, fold, get_word, insert_examples, insert_word, link_family, now,
-    parts_of_speech, replace_meanings, AppResult, Entry, Example, StoredWord,
+    parts_of_speech, replace_meanings, usages, AppResult, Entry, Example, StoredWord,
 };
 
 #[derive(Default, Deserialize)]
@@ -153,6 +153,7 @@ fn save_examples(db: &Connection, id: &str, changes: Change<Vec<Example>>) -> Ap
     if current != changes.before {
         return Err(STALE.into());
     }
+    let usages = usages(db, id)?;
     let mut kept = HashSet::new();
     let mut sentences = HashSet::new();
     for example in changes.after {
@@ -169,7 +170,15 @@ fn save_examples(db: &Connection, id: &str, changes: Change<Vec<Example>>) -> Ap
             }
             continue;
         }
-        if !sentences.insert(example_key(&sentence)) {
+        let usage_id = if let Some(example_id) = &example.id {
+            current.iter().find(|prior| prior.id.as_ref() == Some(example_id))
+                .and_then(|prior| prior.usage_id.clone())
+        } else if let [usage] = usages.as_slice() {
+            Some(usage.id.clone())
+        } else {
+            None
+        };
+        if !sentences.insert((usage_id.clone(), example_key(&sentence))) {
             return Err("Câu ví dụ bị trùng trong cùng mục từ.".into());
         }
         let translation = (!translation.is_empty()).then_some(translation);
@@ -186,6 +195,7 @@ fn save_examples(db: &Connection, id: &str, changes: Change<Vec<Example>>) -> Ap
                 id,
                 &[Example {
                     id: None,
+                    usage_id,
                     sentence,
                     translation,
                 }],
@@ -323,6 +333,9 @@ pub(crate) fn apply_changes(db: &Connection, args: SaveWord) -> AppResult<()> {
         false,
     )?;
     let ipa = changed_field(current.ipa, args.ipa, "IPA", 160, false)?;
+    if let Some(change) = args.examples {
+        save_examples(db, &args.id, change)?;
+    }
     let meaning = if args.meaning.is_some() {
         let prior = current.meaning.clone();
         let edited = changed_field(current.meaning, args.meaning, "Nghĩa", usize::MAX, false)?;
@@ -351,9 +364,6 @@ pub(crate) fn apply_changes(db: &Connection, args: SaveWord) -> AppResult<()> {
             return Err("Mục từ này đã tồn tại. Hãy mở mục từ để thêm cách dùng.".into());
         }
         return Err(error.into());
-    }
-    if let Some(change) = args.examples {
-        save_examples(db, &args.id, change)?;
     }
     if let Some(edit) = args.family {
         save_family(db, get_word(db, &args.id)?, edit)?;

@@ -5,7 +5,7 @@ use gloo_timers::callback::Timeout;
 use serde::Serialize;
 use serde_json::{json, Value};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{HtmlDialogElement, HtmlInputElement, HtmlTextAreaElement};
+use web_sys::{HtmlDialogElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::{
@@ -112,7 +112,7 @@ pub fn edit_dialog(props: &EditProps) -> Html {
             .map(|detail| detail.usages.clone())
             .unwrap_or_default();
         if values.is_empty() || props.add_usage {
-            values.push(Usage::default());
+            values.push(new_usage());
         }
         values
     });
@@ -137,6 +137,18 @@ pub fn edit_dialog(props: &EditProps) -> Html {
             .map(|detail| detail.examples.clone())
             .unwrap_or_default()
     });
+    let example_target = use_node_ref();
+    let example_focus = use_state(|| Option::<String>::None);
+    {
+        let example_target = example_target.clone();
+        use_effect_with((*example_focus).clone(), move |focus| {
+            if focus.is_some() {
+                if let Some(field) = example_target.cast::<HtmlTextAreaElement>() {
+                    let _ = field.focus();
+                }
+            }
+        });
+    }
     let keywords = use_state(|| {
         props
             .detail
@@ -247,18 +259,61 @@ pub fn edit_dialog(props: &EditProps) -> Html {
         let (usages, usage_focus) = (usages.clone(), usage_focus.clone());
         Callback::from(move |_| {
             let mut updated = (*usages).clone();
-            updated.push(Usage::default());
+            updated.push(new_usage());
             usages.set(updated);
             usage_focus.set(usage_focus.wrapping_add(1));
         })
     };
-    let add_example = {
-        let examples = examples.clone();
-        Callback::from(move |_| {
-            let mut updated = (*examples).clone();
-            updated.push(Example::default());
-            examples.set(updated);
-        })
+    let render_examples = |usage_id: Option<&str>| {
+        examples.iter().enumerate()
+            .filter(|(_, example)| example.usage_id.as_deref() == usage_id)
+            .map(|(index, example)| {
+                let change_sentence = edit_example(&examples, index, false);
+                let change_translation = edit_example(&examples, index, true);
+                let remove = {
+                    let examples = examples.clone();
+                    move |_| {
+                        let mut values = (*examples).clone();
+                        values.remove(index);
+                        examples.set(values);
+                    }
+                };
+                let assign = {
+                    let examples = examples.clone();
+                    move |event: Event| {
+                        let value = event.target_unchecked_into::<HtmlSelectElement>().value();
+                        let mut values = (*examples).clone();
+                        values[index].usage_id = (!value.is_empty()).then_some(value);
+                        examples.set(values);
+                    }
+                };
+                let target = if example.id.is_some() && example.id == *example_focus {
+                    example_target.clone()
+                } else {
+                    NodeRef::default()
+                };
+                html! {
+                    <div class="usage-example-edit" key={example.id.clone().unwrap_or_default()}>
+                        <div class="usage-example-fields">
+                            <textarea ref={target} lang="en" rows="2" maxlength="3000" placeholder={tr("Câu tiếng Anh")} aria-label={tr("Câu tiếng Anh")} value={example.sentence.clone()} oninput={change_sentence}/>
+                            <textarea lang="vi" rows="2" maxlength="3000" placeholder={tr("Bản dịch (tùy chọn)")} aria-label={tr("Bản dịch")} value={example.translation.clone().unwrap_or_default()} oninput={change_translation}/>
+                            if usage_id.is_none() && !usages.is_empty() {
+                                <select class="example-assignment" aria-label={tr("Gắn vào cách dùng")} onchange={assign}>
+                                    <option value="">{tr("Gắn vào cách dùng")}</option>
+                                    {for usages.iter().enumerate().map(|(n, usage)| {
+                                        let summary: String = usage.meaning.chars().take(54).collect();
+                                        let label = trf("Cách dùng {}", &[&(n + 1).to_string()]);
+                                        html! { <option value={usage.id.clone()}>
+                                            {if summary.trim().is_empty() { label } else { format!("{label} · {summary}") }}
+                                        </option> }
+                                    })}
+                                </select>
+                            }
+                        </div>
+                        <button type="button" class="icon-button delete" title={tr("Bỏ câu ví dụ")} aria-label={tr("Bỏ câu ví dụ")} onclick={remove}>{icon("trash")}</button>
+                    </div>
+                }
+            }).collect::<Html>()
     };
 
     let add_family = {
@@ -271,84 +326,81 @@ pub fn edit_dialog(props: &EditProps) -> Html {
     };
 
     html! {
-        <Modal title={if props.detail.is_some() { tr("Sửa mục từ") } else { tr("Thêm mục từ") }} on_close={props.on_close.clone()} busy={*busy}>
+        <Modal title={if props.detail.is_some() { tr("Sửa mục từ") } else { tr("Thêm mục từ") }} on_close={props.on_close.clone()} busy={*busy} wide={true}>
             <form onsubmit={submit}>
                 <div class="modal-body">
                     <fieldset disabled={*busy} class="form-fields">
-                        <p class="hint">{tr("Chỉ cần nhập mặt chữ của từ hoặc cụm từ. Bạn có thể bổ sung các trường khác sau.")}</p>
-                        <div class="form-grid">
+                        <div class="form-grid entry-form-grid">
                             <label>{tr("Từ hoặc cụm từ")}
                                 <input type="text" lang="en" required=true maxlength="160" value={(*word).clone()} oninput={set_input(&word)} placeholder="proven" />
                             </label>
                             <label>{tr("Loại từ")}
-                                <input type="text" list="pos-options" maxlength="160" value={(*pos).clone()} oninput={set_input(&pos)} placeholder="n, v, adj" aria-describedby="grouped-pos-hint" />
+                                <input type="text" list="pos-options" maxlength="160" value={(*pos).clone()} oninput={set_input(&pos)} placeholder="n, v, adj" title={tr("Cách nhau bằng dấu phẩy.")} />
                                 <datalist id="pos-options">
                                     {for POS.iter().map(|code| html!{<option value={*code}>{pos_label(code)}</option>})}
                                 </datalist>
-                                <span class="hint" id="grouped-pos-hint">{tr("Cách nhau bằng dấu phẩy.")}</span>
                             </label>
                             <label>{"IPA"}
                                 <input type="text" maxlength="160" value={(*ipa).clone()} oninput={set_input(&ipa)} placeholder="/ˈpruː.vən/" />
                             </label>
                         </div>
-                        <section class="dialog-section">
+                        <section class="dialog-section usage-editor">
                             <div class="section-heading">
                                 <h3>{tr("Nghĩa và cách dùng")}</h3>
                                 <button type="button" class="button secondary" onclick={append_usage}>{icon("plus")}{tr("Thêm cách dùng")}</button>
                             </div>
                             {for usages.iter().enumerate().map(|(index, usage)| {
-                                let meaning = edit_usage(&usages, index, |usage| &mut usage.meaning);
-                                let context = edit_usage(&usages, index, |usage| &mut usage.context);
+                                let meaning = edit_usage(&usages, index);
                                 let target = if index + 1 == usages.len() { usage_target.clone() } else { NodeRef::default() };
                                 let remove = {
-                                    let usages = usages.clone();
+                                    let (usages, examples, id) = (usages.clone(), examples.clone(), usage.id.clone());
                                     move |_| {
                                         let mut values = (*usages).clone();
                                         values.remove(index);
                                         usages.set(values);
+                                        let mut retained = (*examples).clone();
+                                        for example in &mut retained {
+                                            if example.usage_id.as_deref() == Some(id.as_str()) {
+                                                example.usage_id = None;
+                                            }
+                                        }
+                                        examples.set(retained);
                                     }
                                 };
-                                html! { <div class="example-input usage-input">
-                                    <div>
-                                        <label>{tr("Nghĩa tiếng Việt")}
-                                            <textarea ref={target} rows="2" maxlength="3000" value={usage.meaning.clone()} oninput={meaning} />
-                                        </label>
-                                        <label>{tr("Cách dùng")}
-                                            <textarea rows="2" maxlength="3000" value={usage.context.clone()} oninput={context} />
-                                        </label>
+                                let add_example = {
+                                    let (examples, focus, usage_id) = (examples.clone(), example_focus.clone(), usage.id.clone());
+                                    move |_| {
+                                        let mut updated = (*examples).clone();
+                                        let id = draft_id();
+                                        updated.push(Example { id: Some(id.clone()), usage_id: Some(usage_id.clone()), ..Example::default() });
+                                        examples.set(updated);
+                                        focus.set(Some(id));
+                                    }
+                                };
+                                html! {
+                                    <div class="usage-editor-card" key={usage.id.clone()}>
+                                        <div class="section-heading">
+                                            <label class="usage-label" for={format!("usage-{}", usage.id)}>{trf("Cách dùng {}", &[&(index + 1).to_string()])}</label>
+                                            <button type="button" class="icon-button delete" title={tr("Bỏ cách dùng")} aria-label={tr("Bỏ cách dùng")} onclick={remove}>{icon("trash")}</button>
+                                        </div>
+                                        <textarea id={format!("usage-{}", usage.id)} ref={target} lang="vi" rows="2" maxlength="6002" placeholder={tr("Nhập nghĩa hoặc cách dùng bằng tiếng Việt…")} value={usage.meaning.clone()} oninput={meaning} />
+                                        <div class="usage-example-editor">
+                                            {render_examples(Some(&usage.id))}
+                                            <button type="button" class="button usage-add-example" onclick={add_example}>{icon("plus")}{tr("Thêm câu ví dụ")}</button>
+                                        </div>
                                     </div>
-                                    <button type="button" class="icon-button delete" title={tr("Bỏ cách dùng")} aria-label={tr("Bỏ cách dùng")} onclick={remove}>{icon("trash")}</button>
-                                </div> }
+                                }
                             })}
+                            if examples.iter().any(|example| example.usage_id.is_none()) {
+                                <div class="usage-editor-card usage-unassigned">
+                                    <h4>{tr("Ví dụ chưa gắn cách dùng")}</h4>
+                                    {render_examples(None)}
+                                </div>
+                            }
                         </section>
                         <label>{tr("Từ khóa liên quan")}
-                            <textarea rows="2" maxlength="1000" placeholder={tr("Từ khóa, cụm từ hoặc đoạn ngắn bằng tiếng Anh và tiếng Việt")} value={(*keywords).clone()} oninput={set_area(&keywords)} />
+                            <textarea rows="1" maxlength="1000" placeholder={tr("Từ khóa, cụm từ hoặc đoạn ngắn bằng tiếng Anh và tiếng Việt")} value={(*keywords).clone()} oninput={set_area(&keywords)} />
                         </label>
-                        <section class="dialog-section">
-                            <div class="section-heading">
-                                <h3>{tr("Câu ví dụ")}</h3>
-                                <button type="button" class="button secondary" onclick={add_example}>{icon("plus")}{tr("Thêm câu")}</button>
-                            </div>
-                            {for examples.iter().enumerate().map(|(index, example)| {
-                                let change_sentence = edit_example(&examples, index, false);
-                                let change_translation = edit_example(&examples, index, true);
-                                let remove = {
-                                    let examples = examples.clone();
-                                    Callback::from(move |_| {
-                                        let mut values = (*examples).clone();
-                                        values.remove(index);
-                                        examples.set(values);
-                                    })
-                                };
-                                html! { <div class="example-input">
-                                    <div>
-                                        <input lang="en" type="text" maxlength="3000" placeholder={tr("Câu tiếng Anh")} aria-label={tr("Câu tiếng Anh")} value={example.sentence.clone()} oninput={change_sentence}/>
-                                        <input type="text" maxlength="3000" placeholder={tr("Bản dịch (tùy chọn)")} aria-label={tr("Bản dịch")} value={example.translation.clone().unwrap_or_default()} oninput={change_translation}/>
-                                    </div>
-                                    <button type="button" class="icon-button delete" title={tr("Bỏ câu ví dụ")} aria-label={tr("Bỏ câu ví dụ")} onclick={remove}>{icon("trash")}</button>
-                                </div> }
-                            })}
-                        </section>
                         <section class="dialog-section" ref={family_section}>
                             <div class="section-heading">
                                 <h3>{icon("link")}{tr("Gia đình từ")}</h3>
@@ -436,15 +488,19 @@ fn set_area(value: &UseStateHandle<String>) -> Callback<InputEvent> {
     })
 }
 
-fn edit_usage(
-    usages: &UseStateHandle<Vec<Usage>>,
-    index: usize,
-    field: fn(&mut Usage) -> &mut String,
-) -> Callback<InputEvent> {
+fn draft_id() -> String {
+    format!("{:x}-{:x}", js_sys::Date::now() as u64, js_sys::Math::random().to_bits())
+}
+
+fn new_usage() -> Usage {
+    Usage { id: draft_id(), meaning: String::new() }
+}
+
+fn edit_usage(usages: &UseStateHandle<Vec<Usage>>, index: usize) -> Callback<InputEvent> {
     let usages = usages.clone();
     Callback::from(move |event: InputEvent| {
         let mut values = (*usages).clone();
-        *field(&mut values[index]) = event.target_unchecked_into::<HtmlTextAreaElement>().value();
+        values[index].meaning = event.target_unchecked_into::<HtmlTextAreaElement>().value();
         usages.set(values);
     })
 }
@@ -469,7 +525,7 @@ fn edit_example(
 ) -> Callback<InputEvent> {
     let examples = examples.clone();
     Callback::from(move |event: InputEvent| {
-        let value = event.target_unchecked_into::<HtmlInputElement>().value();
+        let value = event.target_unchecked_into::<HtmlTextAreaElement>().value();
         let mut values = (*examples).clone();
         if translation {
             values[index].translation = Some(value);
@@ -874,6 +930,7 @@ pub fn delete_dialog(props: &DeleteProps) -> Html {
         <Modal title={tr("Xóa mục từ?")} on_close={props.on_close.clone()} busy={*busy}>
             <div class="modal-body">
                 <p>{if props.pos.is_empty() { trf("Xóa {} cùng các câu ví dụ của mục từ này?", &[&props.word]) } else { trf("Xóa {} ({}) cùng các câu ví dụ của mục từ này?", &[&props.word, &props.pos]) }}</p>
+                <p class="hint">{tr("Ghi chú học tập của mục từ này trong sổ từ cũng sẽ bị xóa.")}</p>
                 if let Some(message) = error.as_ref() { <p class="form-error" role="alert">{message.clone()}</p> }
             </div>
             <div class="modal-actions">

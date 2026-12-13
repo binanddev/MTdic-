@@ -26,20 +26,20 @@ On Windows, macOS, and Ubuntu, you can also generate batches of missing MP3s wit
 | --- | --- |
 | Windows x64 | `MTdic_*_x64-setup.exe`. Bộ cài không ký, nên SmartScreen có thể hiện cảnh báo. Nếu máy thiếu WebView2, bộ cài cần Internet để tải runtime. |
 | Mac dùng chip Apple | `MTdic_*_aarch64.dmg`. Mở DMG và kéo MTdic vào Applications. |
-| Ubuntu 26.04 x86-64 | `MTdic_0.5.0_amd64.deb` trong release v0.5.0. |
+| Ubuntu 26.04 x86-64 | `MTdic_0.6.0_amd64.deb` trong release v0.6.0. |
 
 Nếu macOS yêu cầu xác nhận, thử mở MTdic rồi vào **System Settings → Privacy & Security → Open Anyway**. [Hướng dẫn của Apple](https://support.apple.com/en-us/102445)
 
-[Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.5.0)
+[Tải bộ cài Windows và macOS](https://github.com/binanddev/MTdic-/releases) · [Tải bộ cài Ubuntu](https://github.com/binanddev/MTdic-/releases/tag/v0.6.0)
 
 [Hướng dẫn cài đặt và sử dụng trên Windows và macOS · Windows and macOS installation and user guide](docs/windows-macos.md)
 
-**English.** Download `MTdic_0.5.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
+**English.** Download `MTdic_0.6.0_amd64.deb` from GitHub Releases for **Ubuntu 26.04, x86-64 (amd64)**. Open the file in Ubuntu's package installer or run the command below from the download folder. APT may download required system libraries. After installation, open **MTdic** from the applications menu. The app includes 12 sample entries to get you started.
 
-**Tiếng Việt.** Tải `MTdic_0.5.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
+**Tiếng Việt.** Tải `MTdic_0.6.0_amd64.deb` từ GitHub Releases cho **Ubuntu 26.04, x86-64 (amd64)**. Mở tệp bằng trình cài gói của Ubuntu hoặc chạy lệnh dưới đây trong thư mục tải xuống. APT có thể tải thêm thư viện hệ thống. Sau khi cài, mở **MTdic** từ menu ứng dụng. Bạn có thể tra thử 12 mục từ mẫu có sẵn.
 
 ```bash
-sudo apt install ./MTdic_0.5.0_amd64.deb
+sudo apt install ./MTdic_0.6.0_amd64.deb
 ```
 
 ## Bắt đầu sử dụng

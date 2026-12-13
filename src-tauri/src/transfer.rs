@@ -17,7 +17,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::{lists, study};
 
 use crate::dictionary::{
-    example_key, examples, existing, field, group, insert_examples, insert_word, merge_entries,
+    examples, existing, field, group, insert_examples, insert_word, merge_entries,
     now, prune_audio, set_usages, usages, validate_entry, AppResult, Entry, Example, StoredWord,
     WORD_COLUMNS,
 };
@@ -122,6 +122,7 @@ pub fn parse_text(content: &str) -> AppResult<Vec<Entry>> {
                 .last_mut()
                 .ok_or_else(|| format!("Dòng {}: hãy đặt câu ví dụ sau mục từ.", index + 1))?;
             word.examples.push(Example {
+                usage_id: None,
                 id: None,
                 sentence: sentence.to_owned(),
                 translation: Some(translation.to_owned()),
@@ -534,32 +535,24 @@ pub fn apply(db: &mut Connection, args: Import) -> AppResult<Value> {
             }
             (Some(word), Mode::Merge) => {
                 let mut merged = backup_entry(&tx, &word, None, false)?;
-                let previous: HashSet<_> = merged.examples
-                    .iter()
-                    .map(|example| example_key(&example.sentence))
-                    .collect();
-                let mut added = 0;
-                let mut insert = tx.prepare(
-                    "INSERT INTO examples(id, word_id, sentence, translation) VALUES (?, ?, ?, ?)",
-                )?;
-                for example in &entry.examples {
-                    if !previous.contains(&example_key(&example.sentence)) {
-                        added += insert.execute(params![
-                            crate::dictionary::id(),
-                            word.id,
-                            example.sentence,
-                            example.translation,
-                        ])?;
-                    }
-                }
+                let previous_examples = merged.examples.clone();
                 let family = match &word.family_id {
                     Some(id) => Some(id.clone()),
                     None => group(&tx, entry.family_group.as_deref())?,
                 };
                 let previous_usages = merged.usages.clone();
                 merge_entries(&mut merged, entry.clone());
-                if added > 0 || family != word.family_id || merged.pos != word.pos
-                    || merged.usages != previous_usages
+                for (before, after) in previous_examples.iter().zip(&merged.examples) {
+                    if before.translation != after.translation {
+                        tx.execute(
+                            "UPDATE examples SET translation = ? WHERE id = ? AND word_id = ?",
+                            params![after.translation, after.id, word.id],
+                        )?;
+                    }
+                }
+                insert_examples(&tx, &word.id, &merged.examples[previous_examples.len()..])?;
+                if merged.examples != previous_examples || family != word.family_id
+                    || merged.pos != word.pos || merged.usages != previous_usages
                 {
                     tx.execute(
                         "UPDATE words SET pos = ?, meaning = ?, family_id = ?, updated_at = ? WHERE id = ?",
@@ -658,10 +651,6 @@ fn backup_entry(
     family_group: Option<String>,
     personal: bool,
 ) -> AppResult<Entry> {
-    let examples = examples(db, &word.id)?
-        .into_iter()
-        .map(|example| Example { id: None, ..example })
-        .collect();
     Ok(Entry {
         word: word.word.clone(),
         pos: word.pos.clone(),
@@ -674,7 +663,7 @@ fn backup_entry(
         suggestion_history: if personal { study::events(db, &word.id)? } else { Vec::new() },
         family_group,
         audio_file: word.audio_file.clone(),
-        examples,
+        examples: examples(db, &word.id)?,
         usages: usages(db, &word.id)?,
     })
 }
@@ -706,7 +695,11 @@ fn read_backup(db: &Connection, dictionary_only: bool) -> AppResult<Backup> {
         for row in query.query_map([], StoredWord::from_row)? {
             let word = row?;
             let family_group = word.family_id.as_ref().and_then(|family| labels.get(family).cloned());
-            words.push(backup_entry(db, &word, family_group, !dictionary_only)?);
+            let mut entry = backup_entry(db, &word, family_group, !dictionary_only)?;
+            for example in &mut entry.examples {
+                example.id = None;
+            }
+            words.push(entry);
         }
     }
     Ok(Backup {
@@ -753,11 +746,17 @@ mod tests {
                 "format": "json", "mode": "overwrite",
                 "content": json!({
                     "words": [
-                        {"word": "zz-portable-sound", "meaning": "Test", "note": "A note",
-                         "examples": [{"sentence": "This is a portable example."}]},
+                        {"word": "zz-portable-sound", "note": "A note",
+                         "usages": [{"id": "first", "meaning": "Nghĩa đầu"}, {"id": "second", "meaning": "Nghĩa sau"}],
+                         "examples": [
+                            {"usage_id": "first", "sentence": "This is a portable example."},
+                            {"usage_id": "first", "sentence": "Another example."},
+                            {"usage_id": "second", "sentence": "Another example.", "translation": "Một cách dùng khác."}
+                         ]},
                         {"word": "zz-no-sound"}
                     ],
-                    "lists": [{"name": "Portable list", "words": [{"word": "zz-portable-sound"}]}]
+                    "lists": [{"name": "Portable list", "study_date": "2026-12-13",
+                        "words": [{"word": "zz-portable-sound", "note": "Practice in context.", "reviewed_at": 1797091200}]}]
                 }).to_string()
             }),
         )?;
@@ -836,6 +835,9 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         assert_eq!(note, "A note");
+        let restored_examples = examples(&db, &id)?;
+        assert_eq!(restored_examples.iter().map(|example| example.usage_id.as_deref()).collect::<Vec<_>>(),
+            [Some("first"), Some("first"), Some("second")]);
         let lookup: String = db.query_row(
             "SELECT id FROM examples WHERE word_id = ? AND sentence = ?",
             params![id, sentence],
@@ -909,6 +911,20 @@ mod tests {
             [&word], |row| row.get(0)
         )?;
         assert_eq!(bytes, attached);
+        for database in [&target, &partial] {
+            let db = dictionary::prepare(database)?;
+            let restored: (String, String, i64) = db.query_row(
+                "SELECT l.study_date, i.note, i.reviewed_at
+                 FROM word_lists l JOIN word_list_items i ON i.list_id=l.id WHERE l.name='Portable list'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(restored, ("2026-12-13".into(), "Practice in context.".into(), 1797091200));
+        }
+        let imported = db.query_row("SELECT id FROM words WHERE word = ?", [&word], |row| row.get::<_, String>(0))?;
+        let imported_examples = examples(&db, &imported)?;
+        assert_eq!(imported_examples.iter().map(|example| example.usage_id.as_deref()).collect::<Vec<_>>(),
+            [Some("first"), Some("first"), Some("second")]);
         Ok(())
     }
 }

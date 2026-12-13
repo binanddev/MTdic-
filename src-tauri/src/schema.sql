@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS examples (
     id TEXT PRIMARY KEY NOT NULL,
     word_id TEXT NOT NULL REFERENCES words(id) ON DELETE CASCADE,
     sentence TEXT NOT NULL,
-    translation TEXT
+    translation TEXT,
+    usage_id TEXT
 );
 CREATE INDEX IF NOT EXISTS examples_word ON examples(word_id);

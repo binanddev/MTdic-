@@ -512,14 +512,13 @@ mod tests {
             "DELETE FROM words;
              INSERT INTO audio_assets(name, data) VALUES ('local.mp3', X'01');
              INSERT INTO words(id, word, pos, ipa, meaning, audio_file, created_at, updated_at)
-             VALUES ('a', 'repeat', 'v', '', '', NULL, 0, 0),
-                    ('b', 'repeat', 'n', '', '', NULL, 0, 0),
+             VALUES ('a', 'repeat', 'v, n', '', '', NULL, 0, 0),
                     ('c', 'attached', 'n', '', '', 'local.mp3', 0, 0),
                     ('d', 'imported', 'n', '', '', NULL, 0, 0),
                     ('e', 'cached', 'n', '', '', NULL, 0, 0);
              INSERT INTO pronunciation_audio(text, data) VALUES ('imported', X'01');
              INSERT INTO examples(id, word_id, sentence)
-             VALUES ('x', 'a', ' repeat '), ('y', 'b', 'a new sentence'), ('z', 'd', ' imported ');",
+             VALUES ('x', 'a', ' repeat '), ('y', 'a', 'a new sentence'), ('z', 'd', ' imported ');",
         )?;
         let cache = Cache::new(data);
         let _lock = cache.lock()?;
@@ -531,7 +530,7 @@ mod tests {
         };
         save("cached")?;
         let plan = scan(data)?;
-        assert_eq!((plan.total, plan.words, plan.examples), (2, 2, 2));
+        assert_eq!((plan.total, plan.words, plan.examples), (2, 1, 2));
         let planned_text = BufReader::new(plan.queue)
             .lines()
             .map(|line| -> AppResult<String> { Ok(serde_json::from_str(&line?)?) })
